@@ -2,6 +2,7 @@
 - DynamicPriceCheck.py: Nun auch Netzeinspeisung aus Akku möglich.  
 - Prognoseberechnung angepasst: Sie berücksichtigt die Produktion der letzten drei Stunden, und passt die Prognose darauf an.  
   Dadurch werden Situationen, wie z.B. Schnee auf den Modulen, oder örtlicher Nebel besser abgebildet.
+- Peakshaving angepasst. Echtes und identisches Peakshaving bei jedem negativen Faktor.  
 
 **[0.43.9] – 2026-11-21**  
 - Notstromreserve wird nun erst 5 Std vor Sonnenaufgang freigegeben.  

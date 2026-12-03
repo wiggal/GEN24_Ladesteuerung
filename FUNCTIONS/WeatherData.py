@@ -344,7 +344,9 @@ class WeatherData:
                              neuer_faktor=3.0, vortag_nutzen=True, vortag_min_faktor=0.0,
                              trend_daempfung=0.5, rueckkehr_stunden=2.0,
                              rueckkehr_nur_bei_trend=False, totband=None,
-                             starkband=(0.6, 1.6), rueckkehr_stunden_stark=6):
+                             starkband=(0.6, 1.6), rueckkehr_stunden_stark=6,
+                             vortag_rueckkehr=True, rueckkehr_stunden_vortag=None,
+                             korrektur_nur_unter=0.4, korrektur_nur_ab=None):
         """Gleicht die Prognose jeder Stunde mit der davor erzielten Produktion desselben
         Tages ab - fuer ALLE Tage der Prognose (auch vergangene).
 
@@ -360,6 +362,11 @@ class WeatherData:
           bei Sonnenauf-/-untergang verfaelschen sonst den Faktor).
         - Faktor = gewichtete Summe(Produktion) / gewichtete Summe(Prognose); die juengste
           Stunde zaehlt am staerksten (neuer_faktor=3.0 -> Gewichte 1, 3, 9; 1.0 = gleich).
+        - Korrekturfenster: Die Korrektur wird nur angebracht, wenn der Faktor (s.o.) im Fenster
+          liegt. korrektur_nur_unter=0.4: nur wenn die Produktion der verwendeten Stunden weniger
+          als 40 % der normal berechneten Prognose erreicht (genau 40 % gelten als erreicht).
+          Sonst bleibt die normale Prognose unveraendert. korrektur_nur_ab=x: zusaetzlich nur ab
+          Faktor x korrigieren (Gegenrichtung). None = Grenze aus. totband bleibt zusaetzlich moeglich.
         - Vortag (vortag_nutzen): Liegen vor t weniger als min_werte gueltige Stunden des Tages
           vor (Tagesbeginn), wird mit den letzten gueltigen Stunden des Vortages auf bis zu
           max_werte aufgefuellt (zaehlen dank Gewichtung am wenigsten). Optional nur, wenn
@@ -372,7 +379,12 @@ class WeatherData:
         - Starke Abweichungen (Faktor ausserhalb starkband, z.B. Schnee auf den Modulen,
           dichter Nebel) halten laenger an: dafuer gilt rueckkehr_stunden_stark
           (6 = langsam, 0 = gar keine Rueckkehr).
-        - Stammen die Werte nur vom Vortag, gibt es keine Rueckkehr.
+        - Stammen die Werte nur vom Vortag (noch keine gueltige Produktion des Tages vor t),
+          klingt der Faktor ab dem Tagesbeginn (erste Stunde des Tages mit Prognose > schwelle)
+          exponentiell zu 1.0 ab: am Morgen gilt er voll, im Tagesverlauf wird die Prognose
+          wieder ungedaempft. Zeitkonstante wie oben (rueckkehr_stunden, bzw. _stark bei starker
+          Abweichung) oder rueckkehr_stunden_vortag (None = wie oben).
+          vortag_rueckkehr=False = fruehere Verhalten (Vortagsfaktor gilt den ganzen Tag, keine Rueckkehr).
         - Optional: rueckkehr_nur_bei_trend=True -> Rueckkehr nur bei steigendem Trend;
           totband=(unten, oben) -> innerhalb dieses Bereichs wird gar nicht korrigiert.
 
@@ -383,6 +395,12 @@ class WeatherData:
         """
         fmt = "%Y-%m-%d %H:%M:%S"
         prog = {z: w for z, _, w, *_ in Prognose}
+
+        # Tagesbeginn je Tag: erste Stunde mit Prognose > schwelle (Bezug fuer das Abklingen von Vortagswerten)
+        tagesbeginn = {}
+        for z in sorted(prog):
+            if prog[z] > schwelle and z[:10] not in tagesbeginn:
+                tagesbeginn[z[:10]] = datetime.strptime(z, fmt)
 
         # Gueltige (Zeit, Produktion, Prognose)-Stunden je Tag, zeitlich sortiert
         paare_tag = defaultdict(list)
@@ -428,6 +446,14 @@ class WeatherData:
                 Korrigiert.append(entry)
                 continue
 
+            # Korrekturfenster: nur bei starkem Einbruch (bzw. ab Mindestfaktor) korrigieren
+            if korrektur_nur_unter is not None and faktor >= korrektur_nur_unter:
+                Korrigiert.append(entry)
+                continue
+            if korrektur_nur_ab is not None and faktor < korrektur_nur_ab:
+                Korrigiert.append(entry)
+                continue
+
             # Zeitpunkt, auf den sich das Niveau (gewichteter Faktor) bezieht
             t_ref = t_letzte - timedelta(hours=sum(
                 g * (t_letzte - t).total_seconds() / 3600 for g, t in zip(gewichte, zeiten)
@@ -457,6 +483,13 @@ class WeatherData:
             if mit_rueckkehr:
                 d = (t - t_letzte).total_seconds() / 3600
                 f = 1.0 + (f - 1.0) * math.exp(-d / tau)
+            elif vortag_rueckkehr and not rueckkehr_nur_bei_trend and not paare[-1][0].startswith(tag):
+                # Faktor stammt nur vom Vortag: ab Tagesbeginn zu 1.0 abklingen lassen
+                tau_v = rueckkehr_stunden_vortag if rueckkehr_stunden_vortag is not None else tau
+                beginn = tagesbeginn.get(tag)
+                if tau_v > 0 and beginn is not None:
+                    d = max(0.0, (t - beginn).total_seconds() / 3600)
+                    f = 1.0 + (f - 1.0) * math.exp(-d / tau_v)
 
             if print_level >= 3 and zeit == akt_Std:
                 print("DEBUG Tageskorrektur %s: %d Werte (%d vom Tag), Faktor %.3f, "
