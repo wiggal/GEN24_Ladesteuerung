@@ -28,6 +28,10 @@
 - [Grafana](#grafana-beispiele) Beschreibung zu Auswertungen mit Grafana inklusive fertige Dashboards von [@Manniene](https://github.com/Manniene).  
 
 ![new](pics/new.png)  
+Ab Version: **0.44.0**  
+- DynamicPriceCheck.py: Nun auch Netzeinspeisung aus Akku möglich.
+- Prognoseberechnung berücksichtigt die Produktion der letzten drei Stunden, und passt die Prognose darauf an. Dadurch werden Situationen, wie z.B. Schnee auf den Modulen, oder örtlicher Nebel besser abgebildet.  
+
 Ab Version: **0.43.7**  
 - 🚘🔒🔋 Wattpilot-Steuerung: Hausakku Entladesperre.
 

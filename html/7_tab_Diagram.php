@@ -3,7 +3,6 @@
     <script src="chartjs-plugin-datalabels.js"></script>
     <style>
     html, body {
-        height: 98%;
         margin: 0px;
     }
     .container {

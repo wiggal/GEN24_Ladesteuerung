@@ -2,7 +2,6 @@
     <script src="chartjs-adapter-date-fns.js"></script>
     <style>
     html, body {
-        height: 98%;
         margin: 0px;
     }
     .container {

@@ -140,6 +140,7 @@ body { margin: 0;
   margin-top: 50px;
   height: calc(100vh - 50px);
   overflow: auto;
+  box-sizing: border-box;   /* verhindert doppelten Scrollbalken durch Padding */
 }
 
 iframe {
@@ -158,6 +159,7 @@ iframe {
   html::-webkit-scrollbar, body::-webkit-scrollbar, .content::-webkit-scrollbar {
     display: none !important;
   }
+
 .header {
   height: 40px;
   visibility: visible;
@@ -183,6 +185,7 @@ iframe {
   margin-top: 40px;
   height: calc(100vh - 40px);
 }
+}   /* Ende @media (max-width: 600px) */
 </style>
 </head>
 

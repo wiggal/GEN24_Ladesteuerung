@@ -28,8 +28,8 @@ class progladewert:
                     for key2 in self.reservierungdata_tmp[key]:
                         if(i<2):
                             try:
-                                Res_Feld += int(self.reservierungdata_tmp[key][key2])
-                            except (ValueError, TypeError):
+                                Res_Feld += int(float(self.reservierungdata_tmp[key][key2]))
+                            except (ValueError, TypeError, OverflowError):
                                 Res_Feld += 0
                         i += 1
                     reservierungdata[key] = Res_Feld
@@ -42,7 +42,7 @@ class progladewert:
                 # Wenn Reservierung eingeschaltet und Reservierungswert vorhanden von Prognose abziehen.
                 # NUR für berechnung Ladewert, nicht fürs Logging
                 if (reservierungdata.get(Stunde)):
-                    data_fun = self.data['result']['watts'][Stunde] - reservierungdata[Stunde]
+                    data_fun = data_fun - reservierungdata[Stunde]
                     # Minuswerte verhindern
                     if ( data_fun< 0): data_fun = 0
                 getPrognose = data_fun
@@ -58,8 +58,6 @@ class progladewert:
     
             return Ladewert
     
-    from datetime import datetime
-
     def get_FesteEntladegrenze(self, FesteEntladegrenze_string):
         values = FesteEntladegrenze_string.split(";")
         num_values = len(values)
@@ -71,9 +69,62 @@ class progladewert:
         index = int(current_minute // interval_size)
         # Entsprechenden Wert zurückgeben
         self.DEBUG_Ausgabe += "\nDEBUG FesteEntladegrenze index " + str(index) + " = " + str(values[index])
-        return int(values[index]), self.DEBUG_Ausgabe
+        # Auch '500.0' und leere/ungültige Werte (= 0) vertragen, wie in get_Verbrauchsgrenze
+        try:
+            wert = int(float(values[index]))
+        except (ValueError, OverflowError):
+            wert = 0
+        return wert, self.DEBUG_Ausgabe
 
-    def getLadewert(self, BattVollUm, Grundlast, alterLadewert, BattKapaWatt_akt, MaxLadung):
+    def get_Verbrauchsgrenze(self, Verbrauchsgrenze_string):
+        # Wie get_FesteEntladegrenze, aber für die Spalte "Verbrauchsgrenze Entladung" (Res_Feld1):
+        # positiver Wert = Verbrauchsgrenze, negativer Wert = Einspeisung (minimale Entladung in W).
+        # Evtl. viertelstündliche Werte "a;b;c;d" (4 Werte = Viertelstunden, 2 Werte = halbe Stunden).
+        values = Verbrauchsgrenze_string.split(";")
+        num_values = len(values)
+        current_minute = datetime.now().minute
+        interval_size = 60 / num_values
+        index = int(current_minute // interval_size)
+        # Auch "-3000.0" (Zahl aus der DB) und leere/ungültige Werte (= 0) vertragen
+        try:
+            wert = int(float(values[index]))
+        except (ValueError, OverflowError):
+            wert = 0
+        # Nur die eigene Debug-Zeile zurückgeben (nicht self.DEBUG_Ausgabe), sonst steht der frühere Text im Controller doppelt im Log
+        return wert, "\nDEBUG Verbrauchsgrenze index " + str(index) + " = " + str(values[index])
+
+    def getEinspeiseschwelle(self, surplus_liste, kapa_Wh, max_ladung):
+            # Schwelle L (Watt) bestimmen, so dass die Summe der Ladeleistung oberhalb von L
+            # (je Stunde min(Ueberschuss - L, max_ladung) * Dauer in h) genau kapa_Wh entspricht.
+            # Alles was die Prognose ueber L liegt, geht in den Akku (exaktes Peakshaving),
+            # die Ladeleistung ist dabei nie groesser als max_ladung.
+            # surplus_liste: [(Ueberschuss_W, Dauer_h), ...] - ausschliesslich aus der Prognose berechnet.
+            if not surplus_liste:
+                return 0.0
+
+            def geladen(L):
+                return sum(min(max_ladung, max(0, s - L)) * h for s, h in surplus_liste)
+
+            hoechster = float(max(s for s, _ in surplus_liste))
+            # Akku voll: nichts laden
+            if kapa_Wh <= 0:
+                return hoechster
+            # Reicht der Ueberschuss (mit Begrenzung auf max_ladung) nicht fuer die Kapazitaet: alles laden
+            if geladen(0.0) <= kapa_Wh:
+                return 0.0
+            lo, hi = 0.0, hoechster
+            for _ in range(40):
+                mid = (lo + hi) / 2
+                if geladen(mid) > kapa_Wh:
+                    lo = mid
+                else:
+                    hi = mid
+            return hi
+
+    def getLadewert(self, BattVollUm, Grundlast, alterLadewert, BattKapaWatt_akt, MaxLadung, BattKapaWatt_akt_voll=None):
+            # BattKapaWatt_akt_voll: freie Kapazität OHNE Kürzung durch SOC-Begrenzung (PrognoseLimit_SOC),
+            # damit nur ein wirklich voller Akku MaxLadung ergibt und die SOC-Begrenzung (Ladewert 0) erhalten bleibt.
+            if BattKapaWatt_akt_voll is None: BattKapaWatt_akt_voll = BattKapaWatt_akt
             # alle Prognosewerte zwischen aktueller Stunde und 22:00 lesen
             format_Tag = "%Y-%m-%d"
             # aktuelle Stunde und aktuelle Minute
@@ -89,8 +140,9 @@ class progladewert:
             groestePrognose = 0
             Stunden_sum = 0.0001
             Zwangs_Ladung = 0
-            Progn_ueber_aktuell = 0
-            Progn_aktuell = 0
+            # Prognose-Ueberschuesse je (Rest-)Stunde fuer die Einspeiseschwelle (BatSparFaktor < 0)
+            surplus_liste = []
+            ueberschuss_jetzt_W = 0
             self.DEBUG_Ausgabe += "\nDEBUG *************** Berechnung Abzugswert: \n"
     
             # in Schleife Prognosewerte bis BattVollUm durchlaufen
@@ -113,8 +165,13 @@ class progladewert:
                     Grundlast_fun = int((Grundlast / 60 * (60 - Akt_Minute)))
                     Einspeisegrenze_fun = int((self.Einspeisegrenze / 60 * (60 - Akt_Minute)))
                     Stunden_fun = (60-Akt_Minute)/60
-                    Progn_aktuell = Prognose
     
+                # Ueberschuss als Leistung (W) und Dauer (h) nur aus der Prognose
+                ueberschuss_W = max(0, Prognose - Grundlast)
+                surplus_liste.append((ueberschuss_W, Stunden_fun))
+                if i == Akt_Std:
+                    ueberschuss_jetzt_W = ueberschuss_W
+
                 Pro_Ertrag_Tag += Prognose_fun
                 # Groesste Prognose ermitteln
                 if groestePrognose < Prognose_fun:
@@ -135,11 +192,6 @@ class progladewert:
                 if Zwangs_Ladung_fun < 0: Zwangs_Ladung_fun = 0
                 Zwangs_Ladung_fun = Zwangs_Ladung_fun * Stunden_fun
 
-                # Restliche Berechnungen
-                PrognAbzug = Progn_aktuell * (Grundlast_fun / Grundlast)
-                if (PrognAbzug < Grundlast_fun): PrognAbzug = Grundlast_fun
-                Progn_ueber_aktuell += Prognose_fun - PrognAbzug
-
                 Zwangs_Ladung += Zwangs_Ladung_fun
                 Stunden_sum += Stunden_fun
                 Grundlast_Sum += Grundlast_fun
@@ -153,21 +205,25 @@ class progladewert:
             BattKapaWatt_akt_fun = BattKapaWatt_akt - Zwangs_Ladung
             if Stunden_sum < 0.1: Stunden_sum = 0.1
 
+            # Wenn BatSparFaktor <= 0: exaktes Peakshaving nach Prognose mit 10% Puffer.
+            # Der Wert des Faktors spielt keine Rolle, nur das Vorzeichen.
+            # Einspeiseschwelle L aus der Prognose bestimmen, nur der Anteil ueber L geht in den Akku,
+            # die Ladeleistung ist nie groesser als MaxLadung.
             if (BatSparFaktor <= 0):
-                if(BatSparFaktor == 0): BatSparFaktor = -1 # historisch bedingt 
-                BatSparFaktor_kapp = abs(BatSparFaktor)
-                aktuellerLadewert_entw = int(((BattKapaWatt_akt_fun - Progn_ueber_aktuell)/Stunden_sum)*BatSparFaktor_kapp)
+                PEAK_PUFFER = 0.10
+                Kapa_Peak = max(0, BattKapaWatt_akt) * (1 + PEAK_PUFFER)
+                if not surplus_liste:
+                    # keine Prognosestunden mehr bis BattVollUm -> volle Ladung (wie bisher)
+                    Einspeiseschwelle = 0.0
+                    aktuellerLadewert = self.MaxLadung
+                else:
+                    # Zwangs_Ladung nicht abziehen, die Spitzen sind in surplus_liste bereits enthalten
+                    Einspeiseschwelle = self.getEinspeiseschwelle(surplus_liste, Kapa_Peak, self.MaxLadung)
+                    aktuellerLadewert = int(min(self.MaxLadung, max(0, ueberschuss_jetzt_W - Einspeiseschwelle)))
 
-            # Wenn BatSparFaktor <= 0 Ladeberechnung durch Prognosekappung
-            if (BatSparFaktor <= 0):
-                if(BatSparFaktor == 0): BatSparFaktor = -1 # historisch
-                BatSparFaktor_kapp = abs(BatSparFaktor)
-                aktuellerLadewert = int(((BattKapaWatt_akt_fun - Progn_ueber_aktuell)/Stunden_sum)*BatSparFaktor_kapp)
-                if(aktuellerLadewert < 0): aktuellerLadewert = 0
-
-                self.DEBUG_Ausgabe += "DEBUG >>>>Prognosekappung >> Progn_ueber_aktuell, Stunden_sum: " + str(round(Progn_ueber_aktuell)) +  " " + str(round(Stunden_sum, 2)) +"\n"
-                self.DEBUG_Ausgabe += "DEBUG >>>>Prognosekappung >> BattKapaWatt_akt_fun, aktuellerLadewert: " + str(BattKapaWatt_akt_fun) + " " + str(aktuellerLadewert) + "\n"
-                LadewertGrund = "Prognoseberechnung Prognosekappung"
+                self.DEBUG_Ausgabe += "DEBUG >>>>Peakshaving >> Einspeiseschwelle L, Ueberschuss jetzt: " + str(round(Einspeiseschwelle)) + " " + str(round(ueberschuss_jetzt_W)) + "\n"
+                self.DEBUG_Ausgabe += "DEBUG >>>>Peakshaving >> Kapazitaet inkl. Puffer, aktuellerLadewert: " + str(round(Kapa_Peak)) + " " + str(aktuellerLadewert) + "\n"
+                LadewertGrund = "Prognoseberechnung Peakshaving (Einspeiseschwelle " + str(round(Einspeiseschwelle)) + " W)"
 
             # Wenn BatSparFaktor > 0 Ladeberechnung durch BatSparFaktor
             else:
@@ -187,6 +243,12 @@ class progladewert:
                     LadewertGrund = "Ladewert " + str(aktuellerLadewert) + " < Grenze_nachOben * 0.7"
                     aktuellerLadewert = 0
     
+            # Akku voll (keine freie Kapazität mehr): immer MaxLadung, für beide Berechnungsmethoden
+            Akku_voll = (BattKapaWatt_akt_voll <= 0)
+            if Akku_voll:
+                aktuellerLadewert = self.MaxLadung
+                LadewertGrund = "Akku voll (freie Kapazität <= 0), MaxLadung"
+
             # Prüfungen auf Grenzwerte für beide Berechnungsmethoden
             # Wenn größter Prognosewert je Stunde ist kleiner als GrenzwertGroestePrognose volle Ladung
             aktuellerLadewert = self.getLadewertinGrenzen(aktuellerLadewert)
@@ -224,10 +286,16 @@ class progladewert:
                     MaxLadung
                 )
     
+            # Voller Akku ergibt immer MaxLadung, auch nach der Strompreisprüfung
+            if Akku_voll:
+                aktuellerLadewert = self.MaxLadung
+                LadewertGrund = "Akku voll (freie Kapazität <= 0), MaxLadung"
+
             return int(Pro_Ertrag_Tag), Grundlast_Sum, aktuellerLadewert, LadewertGrund, aktuellerLadewert_Prognose
     
     def getLadungEinspeisegrenzeVerguetung(self, aktuellerLadewert, LadewertGrund, BattVollUm, strompreis_einspeisegrenze, MaxLadung):
 
+        verbindung = None
         try:
             # Strompreise bis BattVollUm aus DB lesen
             import sqlite3
@@ -244,12 +312,7 @@ class progladewert:
             )
 
             # 2. Zielzeitpunkt für BattVollUm (z. B. 14:00:00 Uhr)
-            end_zeitpunkt = now.replace(
-                hour=BattVollUm, 
-                minute=0, 
-                second=0, 
-                microsecond=0
-            )
+            end_zeitpunkt = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=BattVollUm)
             if end_zeitpunkt < start_viertelstunde:
                 end_zeitpunkt += timedelta(days=1)
 
@@ -278,12 +341,15 @@ class progladewert:
             # Ergibt: (niedrigster_preis, zeitpunkt)
             niedrigster_preis, min_zeitpunkt = min_eintrag if min_eintrag else (None, None)
 
+            if niedrigster_preis is None:
+                raise ValueError('keine Strompreise für den Zeitraum in der Datenbank')
+
             # Ausgabe / Weiterverarbeitung
             if niedrigster_preis < strompreis_einspeisegrenze:
                 self.DEBUG_Ausgabe += f"DEBUG >>>> Niedrigster Preis bis {BattVollUm}:00 Uhr: {niedrigster_preis} am {min_zeitpunkt}\n"
                 aktuellerLadewert = 0
                 LadewertGrund = f"Strompreis < {niedrigster_preis} erwartet!"
-                if aktueller_preis < strompreis_einspeisegrenze:
+                if aktueller_preis is not None and aktueller_preis < strompreis_einspeisegrenze:
                     aktuellerLadewert = MaxLadung
                     LadewertGrund = f"Aktueller Strompreis < {niedrigster_preis}!"
                     self.DEBUG_Ausgabe += f"DEBUG >>>> Aktueller Preis angewendet: {start_viertelstunde.strftime('%H:%M')}: {aktueller_preis} < {strompreis_einspeisegrenze}\n"
@@ -293,8 +359,11 @@ class progladewert:
                 self.DEBUG_Ausgabe += f"DEBUG >>>> Kein Preis unter {strompreis_einspeisegrenze} gefunden. Niedrigster Preis {niedrigster_preis} am {min_zeitpunkt}\n"
                 return aktuellerLadewert, LadewertGrund
                 
-        except:
-            print(f"ERROR: Es konnte kein Strompreis ermittelt werden, eventuell DynamicPriceCheck im Scheduler aktvieren!!")
+        except Exception as e:
+            print(f"ERROR: Es konnte kein Strompreis ermittelt werden, eventuell DynamicPriceCheck im Scheduler aktvieren!! ({type(e).__name__}: {e})")
+        finally:
+            if verbindung is not None:
+                verbindung.close()
 
         return aktuellerLadewert, LadewertGrund
 
@@ -408,6 +477,7 @@ class progladewert:
         Eigen_Opt_Std = self.Eigen_Opt_Std_arry['HYB_EM_POWER']
         Eigen_Opt_auto = self.Eigen_Opt_Std_arry['HYB_EM_MODE']
         Backup_Reserve = self.Eigen_Opt_Std_arry['HYB_BACKUP_RESERVED']
+        if Eigen_Opt_Std is None: Eigen_Opt_Std = 0
         # Wenn  Eigen_Opt_auto = 0, Eigen_Opt_Std 0 setzen, da der GEN24 noch den alten Wert liefert
         if Eigen_Opt_auto == 0: Eigen_Opt_Std = 0
     
@@ -417,8 +487,10 @@ class progladewert:
         if Dauer_Nacht_Std == 0: Dauer_Nacht_Std = 0.01 # sonst Divison durch Null 
         # fast eine Stunde weniger, da dann schon Nacht vorbei ist
         Akku_Rest_Watt = ((BattStatusProz - AkkuZielProz) * BattganzeKapazWatt/100) - ((Dauer_Nacht_Std - 0.8) * GrundlastNacht)
-        Eigen_Opt_Std_neu = int(Akku_Rest_Watt/(Dauer_Nacht_Std - 0.8))
-        if(Dauer_Nacht_Std < 1.8): Eigen_Opt_Std_neu = int(Akku_Rest_Watt)
+        if(Dauer_Nacht_Std < 1.8):
+            Eigen_Opt_Std_neu = int(Akku_Rest_Watt)
+        else:
+            Eigen_Opt_Std_neu = int(Akku_Rest_Watt/(Dauer_Nacht_Std - 0.8))
         # Schaltverzögerung (hysterese)
         if (abs(Eigen_Opt_Std) < Eigen_Opt_Std_neu): 
             #Eigen_Opt_Std_neu = int(Eigen_Opt_Std_neu * 0.8)
@@ -509,6 +581,7 @@ class progladewert:
                                    WRSchreibGrenze_nachOben, WRSchreibGrenze_nachUnten,
                                    DEBUG_Ausgabe, LadewertGrund, WR_schreiben, maxvolt):
 
+        AkkuschonungLadewert = 0
         # Wenn Akkuschonung > 0 ab XX% Batterieladung mit Ladewert runter fahren, Werte auch für Zwangsladung bestimmen
         if Akkuschonung > 0 or Batterieentlandung_steuern > 1:
             # Aufruf mit self.
@@ -574,9 +647,15 @@ class progladewert:
         Berechnet die reine Verzögerung im Vergleich zur Ladung mit MaxLadung.
         """
         verlaengerung_h = 0.0
+        # Ohne gültige MaxLadung keine Berechnung möglich (Division durch 0)
+        if MaxLadung <= 0:
+            return 0
+
+        # Schlüssel einheitlich als int (z.B. auch "080" oder "80.0" vertragen)
+        stufen_dict = {int(float(k)): v for k, v in stufen_dict.items()}
 
         # 1. Schwellenwerte sortieren
-        schwellen = sorted([int(k) for k in stufen_dict.keys()])
+        schwellen = sorted(stufen_dict.keys())
         stufen_mit_ende = schwellen + [100]
 
         for i in range(len(schwellen)):
@@ -587,7 +666,7 @@ class progladewert:
             energie_phase = kapazitaet_wh * (ende - start) / 100
 
             # Leistung dieser Stufe (Faktor * Kapazität)
-            faktor = float(stufen_dict[str(start)])
+            faktor = float(stufen_dict[start])
             p_red = kapazitaet_wh * faktor
 
             # Vergleich: Wie lange dauert es mit P_red vs. Hardware-Limit?

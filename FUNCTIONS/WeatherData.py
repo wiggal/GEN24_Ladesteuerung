@@ -1,6 +1,7 @@
 # Funktionen für die Gen24_Ladesteuerung
 from datetime import datetime, timedelta
 import os
+import math
 import json
 import configparser
 import sqlite3
@@ -338,6 +339,166 @@ class WeatherData:
 
 
 
+    def apply_tageskorrektur(self, Produktion, Prognose, min_werte=2, max_werte=3,
+                             schwelle=5, faktor_min=0.1, faktor_max=2.5,
+                             neuer_faktor=3.0, vortag_nutzen=True, vortag_min_faktor=0.0,
+                             trend_daempfung=0.5, rueckkehr_stunden=2.0,
+                             rueckkehr_nur_bei_trend=False, totband=None,
+                             starkband=(0.6, 1.6), rueckkehr_stunden_stark=6,
+                             vortag_rueckkehr=True, rueckkehr_stunden_vortag=None,
+                             korrektur_nur_unter=0.4, korrektur_nur_ab=None):
+        """Gleicht die Prognose jeder Stunde mit der davor erzielten Produktion desselben
+        Tages ab - fuer ALLE Tage der Prognose (auch vergangene).
+
+        Fuer jede Stunde t zaehlt nur die Produktion VOR t. Das entspricht dem Wissensstand
+        der Ladeberechnung in dieser Stunde, die Prognose in der DB bleibt daher auch fuer
+        vergangene Tage identisch mit der damals angewendeten Prognose. Die Funktion ist
+        unabhaengig von der aktuellen Uhrzeit (gleiche Eingabe -> gleiche Ausgabe).
+
+        Ausgangswert (Niveau):
+        - Ab 2 gueltigen Produktionsstunden vor t (gleicher Tag) wird mit diesen 2 Werten
+          abgeglichen, ab 3 und mehr werden die letzten 3 Stunden verwendet (max_werte).
+        - Gueltig = Produktion UND Prognose der Stunde > schwelle (Uebergangsstunden
+          bei Sonnenauf-/-untergang verfaelschen sonst den Faktor).
+        - Faktor = gewichtete Summe(Produktion) / gewichtete Summe(Prognose); die juengste
+          Stunde zaehlt am staerksten (neuer_faktor=3.0 -> Gewichte 1, 3, 9; 1.0 = gleich).
+        - Korrekturfenster: Die Korrektur wird nur angebracht, wenn der Faktor (s.o.) im Fenster
+          liegt. korrektur_nur_unter=0.4: nur wenn die Produktion der verwendeten Stunden weniger
+          als 40 % der normal berechneten Prognose erreicht (genau 40 % gelten als erreicht).
+          Sonst bleibt die normale Prognose unveraendert. korrektur_nur_ab=x: zusaetzlich nur ab
+          Faktor x korrigieren (Gegenrichtung). None = Grenze aus. totband bleibt zusaetzlich moeglich.
+        - Vortag (vortag_nutzen): Liegen vor t weniger als min_werte gueltige Stunden des Tages
+          vor (Tagesbeginn), wird mit den letzten gueltigen Stunden des Vortages auf bis zu
+          max_werte aufgefuellt (zaehlen dank Gewichtung am wenigsten). Optional nur, wenn
+          deren Faktor >= vortag_min_faktor ist (Standard 0 = immer).
+
+        Rueckkehr zu normal:
+        - Der Abstand des Faktors zu 1.0 klingt mit dem Abstand zur letzten Messstunde
+          exponentiell ab (Zeitkonstante rueckkehr_stunden, 0 = aus), da Wolken-/Wetter-
+          schwankungen nicht lange anhalten.
+        - Starke Abweichungen (Faktor ausserhalb starkband, z.B. Schnee auf den Modulen,
+          dichter Nebel) halten laenger an: dafuer gilt rueckkehr_stunden_stark
+          (6 = langsam, 0 = gar keine Rueckkehr).
+        - Stammen die Werte nur vom Vortag (noch keine gueltige Produktion des Tages vor t),
+          klingt der Faktor ab dem Tagesbeginn (erste Stunde des Tages mit Prognose > schwelle)
+          exponentiell zu 1.0 ab: am Morgen gilt er voll, im Tagesverlauf wird die Prognose
+          wieder ungedaempft. Zeitkonstante wie oben (rueckkehr_stunden, bzw. _stark bei starker
+          Abweichung) oder rueckkehr_stunden_vortag (None = wie oben).
+          vortag_rueckkehr=False = fruehere Verhalten (Vortagsfaktor gilt den ganzen Tag, keine Rueckkehr).
+        - Optional: rueckkehr_nur_bei_trend=True -> Rueckkehr nur bei steigendem Trend;
+          totband=(unten, oben) -> innerhalb dieses Bereichs wird gar nicht korrigiert.
+
+        Trend (z.B. Schnee taut ab):
+        - Mit 3 Werten des Tages, deren Einzelfaktoren stetig steigen und noch unter 1.0
+          liegen, wird die Steigung je Stunde (gedaempft mit trend_daempfung) fortgeschrieben,
+          maximal bis 1.0.
+        """
+        fmt = "%Y-%m-%d %H:%M:%S"
+        prog = {z: w for z, _, w, *_ in Prognose}
+
+        # Tagesbeginn je Tag: erste Stunde mit Prognose > schwelle (Bezug fuer das Abklingen von Vortagswerten)
+        tagesbeginn = {}
+        for z in sorted(prog):
+            if prog[z] > schwelle and z[:10] not in tagesbeginn:
+                tagesbeginn[z[:10]] = datetime.strptime(z, fmt)
+
+        # Gueltige (Zeit, Produktion, Prognose)-Stunden je Tag, zeitlich sortiert
+        paare_tag = defaultdict(list)
+        for zeit, _, watt, *_ in sorted(Produktion, key=lambda x: x[0]):
+            p = prog.get(zeit)
+            if p is None or watt <= schwelle or p <= schwelle:
+                continue
+            paare_tag[zeit[:10]].append((zeit, watt, p))
+
+        print_level = basics.getVarConf('env', 'print_level', 'eval')
+        akt_Std = self.now.strftime("%Y-%m-%d %H:00:00")
+
+        Korrigiert = []
+        for entry in Prognose:
+            zeit = entry[0]
+            tag = zeit[:10]
+            paare = [x for x in paare_tag.get(tag, []) if x[0] < zeit]
+            n_heute = len(paare)
+
+            # Tagesbeginn: mit den letzten gueltigen Stunden des Vortages auffuellen
+            if vortag_nutzen and n_heute < min_werte:
+                gestern = (datetime.strptime(tag, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+                gest = paare_tag.get(gestern, [])[-(max_werte - n_heute):]
+                if gest and sum(w for _, w, _ in gest) / sum(p for _, _, p in gest) >= vortag_min_faktor:
+                    paare = gest + paare
+
+            if len(paare) < min_werte:
+                Korrigiert.append(entry)
+                continue
+
+            paare = paare[-max_werte:]
+            n_heute = min(n_heute, len(paare))
+            zeiten = [datetime.strptime(z, fmt) for z, _, _ in paare]
+            t_letzte = zeiten[-1]
+
+            gewichte = [neuer_faktor ** i for i in range(len(paare))]
+            summe_prod = sum(g * w for g, (_, w, _) in zip(gewichte, paare))
+            summe_prog = sum(g * p for g, (_, _, p) in zip(gewichte, paare))
+            faktor = max(faktor_min, min(faktor_max, summe_prod / summe_prog))
+
+            # Totband: normale Tagesschwankungen bleiben der normalen Prognose ueberlassen
+            if totband and totband[0] <= faktor <= totband[1]:
+                Korrigiert.append(entry)
+                continue
+
+            # Korrekturfenster: nur bei starkem Einbruch (bzw. ab Mindestfaktor) korrigieren
+            if korrektur_nur_unter is not None and faktor >= korrektur_nur_unter:
+                Korrigiert.append(entry)
+                continue
+            if korrektur_nur_ab is not None and faktor < korrektur_nur_ab:
+                Korrigiert.append(entry)
+                continue
+
+            # Zeitpunkt, auf den sich das Niveau (gewichteter Faktor) bezieht
+            t_ref = t_letzte - timedelta(hours=sum(
+                g * (t_letzte - t).total_seconds() / 3600 for g, t in zip(gewichte, zeiten)
+            ) / sum(gewichte))
+
+            # Trend: nur mit 3 Werten des Tages, stetig steigend und noch unter 1.0
+            steigung = 0.0
+            einzel = [w / p for _, w, p in paare]
+            if (n_heute >= 3 and len(paare) >= 3 and einzel[-1] < 1.0
+                    and all(a < b for a, b in zip(einzel, einzel[1:]))):
+                dauer = (zeiten[-1] - zeiten[0]).total_seconds() / 3600
+                if dauer > 0:
+                    steigung = trend_daempfung * (einzel[-1] - einzel[0]) / dauer
+
+            tau = rueckkehr_stunden
+            if starkband and not (starkband[0] <= faktor <= starkband[1]):
+                tau = rueckkehr_stunden_stark   # starke Abweichung (Schnee, Nebel): laenger/ohne Rueckkehr
+            mit_rueckkehr = tau > 0 and paare[-1][0].startswith(tag)
+            if rueckkehr_nur_bei_trend and steigung <= 0:
+                mit_rueckkehr = False
+
+            t = datetime.strptime(zeit, fmt)
+            f = faktor + steigung * (t - t_ref).total_seconds() / 3600
+            if steigung:
+                f = min(f, 1.0)
+            f = max(faktor_min, min(faktor_max, f))
+            if mit_rueckkehr:
+                d = (t - t_letzte).total_seconds() / 3600
+                f = 1.0 + (f - 1.0) * math.exp(-d / tau)
+            elif vortag_rueckkehr and not rueckkehr_nur_bei_trend and not paare[-1][0].startswith(tag):
+                # Faktor stammt nur vom Vortag: ab Tagesbeginn zu 1.0 abklingen lassen
+                tau_v = rueckkehr_stunden_vortag if rueckkehr_stunden_vortag is not None else tau
+                beginn = tagesbeginn.get(tag)
+                if tau_v > 0 and beginn is not None:
+                    d = max(0.0, (t - beginn).total_seconds() / 3600)
+                    f = 1.0 + (f - 1.0) * math.exp(-d / tau_v)
+
+            if print_level >= 3 and zeit == akt_Std:
+                print("DEBUG Tageskorrektur %s: %d Werte (%d vom Tag), Faktor %.3f, "
+                      "Steigung/h %.3f, angewendet %.3f"
+                      % (zeit, len(paare), n_heute, faktor, steigung, f))
+
+            Korrigiert.append((zeit, entry[1], round(entry[2] * f), entry[3], entry[4]))
+        return Korrigiert
+
     def store_forecast_result(self):
         print_level = basics.getVarConf('env','print_level','eval')
         ForecastCalcMethod = basics.getVarConf('env','ForecastCalcMethod','str')
@@ -406,15 +567,25 @@ class WeatherData:
 
         loesche_quelle=''
         if ( '+' in ForecastCalcMethod):
-            # Ermittelte Prognosedaten als Basis und Optimierung als Prognose speichern.
+            # Ermittelte Prognosedaten als Basis
             Basis = []
             Basis.extend([(ts, 'Basis', val, '0', '') for ts, val in result.items()])
-            DB_data.extend(Basis)
-            # Hier Funktion zur Prognoseoptimierung aufrufen
-            Prognose = self.get_opt_prognose(Produktion, Basis)
+            # 1. Tagesanpassung: Basis jeder Stunde (auch vergangener Tage) mit der davor
+            #    erzielten Produktion des jeweiligen Tages abgleichen
+            #    (ab 2 Werten mit 2, ab 3 Werten mit 3 Werten).
+            #    Die tagesangepasste Basis wird als 'Basis' gespeichert, sie entspricht damit
+            #    dem Ergebnis ohne '+' (nur ohne die langfristige Optimierung).
+            Basis_Tag = self.apply_tageskorrektur(Produktion, Basis)
+            DB_data.extend(Basis_Tag)
+            # 2. Langfristige Optimierung (Faktor je Uhrzeit aus der Historie) auf der
+            #    tagesangepassten Basis: lernt nur die Abweichung, die die Tagesanpassung
+            #    nicht schon ausgleicht.
+            Prognose = self.get_opt_prognose(Produktion, Basis_Tag)
         else:
-            # Ermittelte Prognosedaten direkt als Prognose speichern.
+            # Ermittelte Prognosedaten direkt als Prognose speichern, mit Tagesanpassung
+            # (ab 2 Werten mit 2, ab 3 Werten mit 3 Werten).
             Prognose.extend([(ts, 'Prognose', val, '0', '') for ts, val in result.items()])
+            Prognose = self.apply_tageskorrektur(Produktion, Prognose)
             loesche_quelle='Basis'
 
         # Prognose immer in DB
