@@ -46,20 +46,14 @@ table a {
   z-index: 9999;
 }
 
-/* Schiebt den Log-Text auf dem Desktop unter die fixierten Elemente */
-body {
-  padding-top: 130px !important;
-}
+/* Der Abstand unter die fixierten Elemente kommt von den <br> vor dem <pre>.
+   KEIN body-Padding: die Seite wird in index.php in .content eingebunden,
+   das body-Padding würde sonst .content nach unten aus dem Fenster schieben. */
 
 /* ==========================================================================
    MOBIL-EINSTELLUNGEN (max-width: 600px)
    ========================================================================== */
 @media (max-width: 600px) {
-  /* Genug Platz nach oben für Hauptnavigation + Klappmenü + Filter */
-  body {
-    padding-top: 150px !important;
-  }
-
   /* Das Klappmenü sitzt mobil unter der blauen Navigationsleiste (40px) */
   .download {
     position: fixed;
@@ -97,7 +91,6 @@ body {
 
   .content {
     font-size: 100% !important;
-    margin-top: 0 !important;
   }
 
   /* Suchfeld kleiner */
