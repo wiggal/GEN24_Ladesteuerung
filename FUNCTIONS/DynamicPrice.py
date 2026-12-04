@@ -12,10 +12,20 @@ class dynamic:
         self.now = datetime.now()
         self.dyn_print_level = basics.getVarConf('dynprice','dyn_print_level', 'eval')
 
+    def _sende_push(self, text, url):
+        # Pushmeldung senden; Timeout, damit ein hängender Dienst nichts blockiert,
+        # und ein Fehler beim Senden darf die Preisabfrage nicht abbrechen
+        try:
+            requests.post(url, data=text.encode(encoding='utf-8'), headers={ "Title": "Meldung Batterieladesteuerung!", "Tags": "sunny,zap" }, timeout=10)
+            print("PushMeldung an ", url, " gesendet.\n")
+        except requests.exceptions.RequestException as e:
+            print("### WARNUNG: PushMeldung konnte nicht gesendet werden:", e)
+
     def makeLastprofil(self, database, Lastgrenze, Daysback='-35'):
         verbindung = sqlite3.connect(database)
         zeiger = verbindung.cursor()
-        # Daysback muss mindestens 8 Tage sein
+        # Daysback muss mindestens 8 Tage sein (auch der Standardwert als Text '-35' wird vertragen)
+        Daysback = int(Daysback)
         if Daysback > -8: Daysback = -8
         # Lastprofil von jetzt 35 Tage zurück für jeden Wochentag ermitteln (0=Sonntag)
         # Verbrauch je Stunde = Zähler-Differenz auf die erfasste Zeit hochgerechnet (mittlere Leistung in W), Stunden mit < 30 Minuten Daten zählen nicht
@@ -80,16 +90,18 @@ class dynamic:
             if(self.dyn_print_level >= 3):
                 headers = ["Index", "Datenart", "Stunde", "Wochentag", "Verbrauch", "Timestamp"]
                 self.listAStable(headers, rows)
-        except:
+        except sqlite3.Error as e:
             print("Die Datei PV_Daten.sqlite fehlt oder ist leer, zum Erzeugen EnergyController.py aufrufen, Programmende!!")
-            exit()
+            print(f"Fehlerursache: {e}")
+            verbindung.close()
+            exit(1)
 
         if (len(rows) < 168):
             print("\n>>> Zu wenig Daten (", round((len(rows)/24), 1), "Tage) in PV_Daten.sqlite, es sind mindestens 7 ganze Tage erforderlich.\n>>> Fehlende Werte werden mit 600 Watt aufgefüllt!!\n")
             # Wenn zu wenige Tage mit 600 Watt auffüllen
             try:
                 timestamp_tmp = str(int(rows[1][5]))
-            except:
+            except (IndexError, ValueError, TypeError):
                 timestamp_tmp = int(datetime.now().timestamp())
             for Wochentag in range(7):
                 for Stunde in range(24):
@@ -111,18 +123,21 @@ class dynamic:
         # Daten in DB schreiben
 
         verbindung = sqlite3.connect('CONFIG/Prog_Steuerung.sqlite')
-        zeiger = verbindung.cursor()
-        zeiger.executemany('''
-                    REPLACE INTO steuercodes (ID, Schluessel, Zeit, Res_Feld1, Res_Feld2, Options) VALUES (?, ?, ?, ?, ?, ?)
-                    ''', rows)
-    
-        verbindung.commit()
-        verbindung.close()
+        try:
+            zeiger = verbindung.cursor()
+            zeiger.executemany('''
+                        REPLACE INTO steuercodes (ID, Schluessel, Zeit, Res_Feld1, Res_Feld2, Options) VALUES (?, ?, ?, ?, ?, ?)
+                        ''', rows)
+
+            verbindung.commit()
+        finally:
+            verbindung.close()
 
 
         return ()
 
     def getLastprofil(self):
+        verbindung = None
         try:
             # Hier die Lastprofildaten für heute und morgen auslesen
             verbindung = sqlite3.connect('CONFIG/Prog_Steuerung.sqlite')
@@ -131,10 +146,14 @@ class dynamic:
             sql_anweisung = "SELECT Res_Feld1, Zeit, Res_Feld2, Options from steuercodes WHERE Schluessel == 'Lastprofil' AND Res_Feld1 IN (strftime('%w', 'now', 'localtime'), strftime('%w', 'now', 'localtime', '+1 day'));"
             zeiger.execute(sql_anweisung)
             rows = zeiger.fetchall()
-        except:
+        except sqlite3.Error as e:
             print("CONFIG/Prog_Steuerung.sqlite fehlt oder ist defekt,\n bitte EnergyController.py ausführen!")
+            print(f"Fehlerursache: {e}")
             print(">>> Programmabbruch >>>>")
-            exit()
+            exit(1)
+        finally:
+            if verbindung is not None:
+                verbindung.close()
 
         return(rows)
 
@@ -147,7 +166,7 @@ class dynamic:
             Std_morgen = datetime.strftime(self.now + timedelta(hours=i), "%Y-%m-%d %H:00:00")
             try:
                 Prognosen_24H.append((Std_morgen, weatherdata['result']['watts'][Std_morgen]))
-            except:
+            except (KeyError, TypeError):
                 Prognosen_24H.append((Std_morgen, 0))
             i  += 1
         return(Prognosen_24H)
@@ -195,7 +214,8 @@ class dynamic:
             pricelist = list(zip(price['unix_seconds'], price['price']))
             pricelist_date = []
             for row in zip(price['unix_seconds'], price['price']):
-                if row[1] is not None:
+                # Fehlende Preise (null) und NaN überspringen
+                if row[1] is not None and row[1] == row[1]:
                     dt = datetime.fromtimestamp(row[0])
                     # Uhrzeit gerundet auf 15 Minuten
                     minutes = (dt.minute // 15) * 15
@@ -217,16 +237,20 @@ class dynamic:
         # Kein API-Aufruf, sondern Rückgriff auf die zuletzt in PV_Daten.sqlite
         # gespeicherten Strompreise. Als expliziter, letzter Eintrag in der
         # Preisquelle-Fallback-Kette gedacht, z.B. Preisquelle = energyforecast;energycharts;db
+        verbindung = None
         try:
             verbindung = sqlite3.connect('PV_Daten.sqlite')
             zeiger = verbindung.cursor()
-            sql_anweisung = "SELECT * from strompreise WHERE DATE(Zeitpunkt) BETWEEN DATE('now') AND DATE('now', '+1 day');"
+            # Zeitpunkte sind lokale Zeit => auch 'now' lokal, sonst fehlt um Mitternacht der nächste Tag
+            sql_anweisung = "SELECT * from strompreise WHERE DATE(Zeitpunkt) BETWEEN DATE('now', 'localtime') AND DATE('now', 'localtime', '+1 day');"
             zeiger.execute(sql_anweisung)
             pricelist_date = zeiger.fetchall()
-            verbindung.close()
         except Exception as e:
             print(f"### WARNUNG: Zugriff auf PV_Daten.sqlite/strompreise fehlgeschlagen: {e}")
             pricelist_date = []
+        finally:
+            if verbindung is not None:
+                verbindung.close()
 
         if pricelist_date == []:
             print("### WARNUNG: In der DB sind auch keine aktuellen Strompreise vorhanden!")
@@ -276,11 +300,11 @@ class dynamic:
                     "price": prices
                 }
             else:
-                Ausgabe = "### ERROR:  Keine Strompreise von api.energy-charts.info"
+                Ausgabe = "### ERROR:  Keine Strompreise von smard.api.proxy.bund.dev"
                 print(Ausgabe)
                 Push_Schreib_Ausgabe += Ausgabe
         except requests.exceptions.Timeout:
-                Ausgabe = "### ERROR: Timeout, keine Strompreise von api.energy-charts.info"
+                Ausgabe = "### ERROR: Timeout, keine Strompreise von smard.api.proxy.bund.dev"
                 print(Ausgabe)
                 Push_Schreib_Ausgabe += Ausgabe
         except requests.exceptions.HTTPError as http_err:
@@ -296,8 +320,7 @@ class dynamic:
         Push_Message_EIN = basics.getVarConf('messaging','Push_Message_EIN','eval')
         if (Push_Schreib_Ausgabe != "") and (Push_Message_EIN == 1):
             Push_Message_Url = basics.getVarConf('messaging','Push_Message_Url','str')
-            apiResponse = requests.post(Push_Message_Url, data=Push_Schreib_Ausgabe.encode(encoding='utf-8'), headers={ "Title": "Meldung Batterieladesteuerung!", "Tags": "sunny,zap" })
-            print("PushMeldung an ", Push_Message_Url, " gesendet.\n")
+            self._sende_push(Push_Schreib_Ausgabe, Push_Message_Url)
 
         # viertelstündliche Netzentgelte addieren
         heute_start = datetime.now().date()
@@ -380,8 +403,7 @@ class dynamic:
         Push_Message_EIN = basics.getVarConf('messaging','Push_Message_EIN','eval')
         if (Push_Schreib_Ausgabe != "") and (Push_Message_EIN == 1):
             Push_Message_Url = basics.getVarConf('messaging','Push_Message_Url','str')
-            apiResponse = requests.post(Push_Message_Url, data=Push_Schreib_Ausgabe.encode(encoding='utf-8'), headers={ "Title": "Meldung Batterieladesteuerung!", "Tags": "sunny,zap" })
-            print("PushMeldung an ", Push_Message_Url, " gesendet.\n")
+            self._sende_push(Push_Schreib_Ausgabe, Push_Message_Url)
 
         # viertelstündliche Netzentgelte addieren
         pricelist_date = self.get_pricelist_date_viertel(json_data1, 'api.energy-charts.info')
@@ -396,7 +418,10 @@ class dynamic:
         # bis zu 2 Tage im Voraus, 50 Requests/Tag. API-Key unter energyforecast.de -> API Keys anlegen
         # und in der Config unter [dynprice] als 'energyforecast_token' hinterlegen.
         # BZN entspricht dem 'domain'-Parameter von energyforecast.de: DE-LU, AT, FR, NL, BE, PL, DK1, DK2
-        api_token = basics.getVarConf('dynprice','energyforecast_token', 'str')
+        api_token = self.conf_opt('energyforecast_token', '', 'str')
+        if not api_token:
+            print("### WARNUNG: energyforecast_token ist in der Konfiguration nicht gesetzt, Preisquelle energyforecast wird übersprungen")
+            return([])
         # Token nie im Klartext ausgeben (Debug-Ausgabe, Fehlermeldungen, Push-Nachricht)
         def maskiere(text):
             text = str(text)
@@ -464,8 +489,7 @@ class dynamic:
         Push_Message_EIN = basics.getVarConf('messaging','Push_Message_EIN','eval')
         if (Push_Schreib_Ausgabe != "") and (Push_Message_EIN == 1):
             Push_Message_Url = basics.getVarConf('messaging','Push_Message_Url','str')
-            apiResponse = requests.post(Push_Message_Url, data=Push_Schreib_Ausgabe.encode(encoding='utf-8'), headers={ "Title": "Meldung Batterieladesteuerung!", "Tags": "sunny,zap" })
-            print("PushMeldung an ", Push_Message_Url, " gesendet.\n")
+            self._sende_push(Push_Schreib_Ausgabe, Push_Message_Url)
 
         # viertelstündliche Netzentgelte addieren
         pricelist_date = self.get_pricelist_date_viertel(json_data1, 'energyforecast.de')
@@ -555,7 +579,6 @@ class dynamic:
     def akkustand_neu(self, pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, max_batt_dyn_ladung_W=0, mitPV=1, Stundenteile=1, einspeisung=None):
         # Ladeverlust beim Berechnen des Akuu-SOC berücksichtigen
         Akku_Verlust_Prozent = basics.getVarConf('dynprice','Akku_Verlust_Prozent', 'eval')
-        netzlade_preisschwelle = basics.getVarConf('dynprice','netzlade_preisschwelle', 'eval')
         # Falls der Akku-SOC kleiner als minimum_batterylevel => akku_soc
         if akku_soc < minimum_batterylevel: minimum_batterylevel = akku_soc
         # Wenn keine Maximaler Zwangsladung-SOC (0) Akkukapazität setzen.
@@ -624,7 +647,7 @@ class dynamic:
         Push_Schreib_Ausgabe = ""
         try:
             # --- API-Abruf ---
-            r = requests.get(url)
+            r = requests.get(url, timeout=30)
             r.raise_for_status()
             if r.status_code != 204:
                 # --- YAML statt JSON laden ---
@@ -680,8 +703,7 @@ class dynamic:
         Push_Message_EIN = basics.getVarConf('messaging','Push_Message_EIN','eval')
         if (Push_Schreib_Ausgabe != "") and (Push_Message_EIN == 1):
             Push_Message_Url = basics.getVarConf('messaging','Push_Message_Url','str')
-            apiResponse = requests.post(Push_Message_Url, data=Push_Schreib_Ausgabe.encode(encoding='utf-8'), headers={ "Title": "Meldung Batterieladesteuerung!", "Tags": "sunny,zap" })
-            print("PushMeldung an ", Push_Message_Url, " gesendet.\n")
+            self._sende_push(Push_Schreib_Ausgabe, Push_Message_Url)
             #DEBUG
 
 
@@ -791,7 +813,7 @@ class dynamic:
     def plan_dp(self, pv_data_charge, boerse, minimum_batterylevel, akku_soc, charge_rate_kW,
                 battery_capacity_Wh, Stundenteile=1, einspeisen=0, einspeise_max_W=0, restwert='auto',
                 ziel_idx=None, ziel_wh=0, ziel_strafe='hart'):
-        """Optimale Planung per dynamischer Programmierung (wird von DynamicPriceCheck.py verwendet; get_charge_stop ist das frühere Greedy-Verfahren).
+        """Optimale Planung per dynamischer Programmierung (wird von DynamicPriceCheck.py verwendet).
         Wählt je Zeitslot: Entladung frei (0), Entladestopp (-1) oder Zwangsladung (-W) und
         optional Einspeisung Akku->Netz zum Börsenpreis (nur ganze Stunden).
         Kosten = Netzbezug * Bruttopreis - Einspeiseerlös * Börsenpreis (+ Gewinnerwartung_kW je kWh Netzladung);
@@ -799,12 +821,16 @@ class dynamic:
         Schreibt Ladewert in Spalte 5 und Akkustand in Spalte 4, gibt (pv_data_charge, einspeisung) zurück,
         einspeisung = {Zeitpunkt: Leistung_W}.
         Optional: ziel_idx/ziel_wh = Zeilenindex (Sonnenaufgang) und Ziel-Akkustand in Wh; jede kWh darüber kostet
-        ziel_strafe EUR ('hart' = 100, das Ziel gilt unabhängig vom Preis; auto = Mittel der teuersten 25 % der Bruttopreise)."""
+        ziel_strafe EUR ('hart' = 100, das Ziel gilt unabhängig vom Preis; auto = Mittel der teuersten 25 % der Bruttopreise).
+        Zwangsladung: In jedem Slot mit Bruttopreis unter netzlade_preisschwelle (EUR/kWh, auch negativ möglich) wird immer mit der
+        vollen Ladeleistung geladen (begrenzt durch max_batt_dyn_ladung); ist der Akku dort schon voll, bleibt der Slot frei.
+        Die Zwangsladung hat Vorrang vor Gewinnerwartung, Morgen-Ziel und Einspeisung. Fehlt der Wert in der ini, gibt es keine Zwangsladung."""
         import time as _time
         t_start = _time.time()
         Akku_Verlust_Prozent = basics.getVarConf('dynprice','Akku_Verlust_Prozent', 'eval')
         Gewinnerwartung_kW = basics.getVarConf('dynprice','Gewinnerwartung_kW', 'eval')
         max_batt_dyn_ladung = basics.getVarConf('dynprice','max_batt_dyn_ladung', 'eval')
+        netzlade_preisschwelle = self.conf_opt('netzlade_preisschwelle', None, 'eval')
         EFF = 1 + Akku_Verlust_Prozent / 200
         DT = 1.0 / Stundenteile
         CAP = battery_capacity_Wh
@@ -876,15 +902,20 @@ class dynamic:
 
         charge_levels = [charge_rate_kW * f for f in (0.25, 0.5, 0.75, 1.0)] if charge_rate_kW > 100 else []
         feed_levels = [einspeise_max_W * f for f in (0.25, 0.5, 0.75, 1.0)] if (einspeisen and einspeise_max_W > 100) else []
-        # Einspeisung nur für volle Stunden (der Controller liest Spalte 1 nur je Stunde)
+        # Zwangsladung: Slots mit Bruttopreis unter netzlade_preisschwelle (nur wenn überhaupt geladen werden kann)
+        forced = [False] * n
+        if netzlade_preisschwelle is not None and charge_levels:
+            forced = [price[t] < netzlade_preisschwelle for t in range(n)]
+        # Einspeisung nur für volle Stunden (der Controller liest Spalte 1 nur je Stunde),
+        # nie in Slots mit Zwangsladung
         def block_len(t):
-            if Stundenteile == 1: return 1 if bors[t] is not None else 0
+            if Stundenteile == 1: return 1 if (bors[t] is not None and not forced[t]) else 0
             if t + Stundenteile > n: return 0
             h = pv_data_charge[t][0]
             if h[14:16] != "00": return 0
             for k in range(Stundenteile):
                 zk = pv_data_charge[t + k][0]
-                if zk[:13] != h[:13] or bors[t + k] is None: return 0
+                if zk[:13] != h[:13] or bors[t + k] is None or forced[t + k]: return 0
             return Stundenteile
         blen = [block_len(t) if feed_levels else 0 for t in range(n)]
 
@@ -905,8 +936,13 @@ class dynamic:
         for t in range(n - 1, -1, -1):
             Vt = []; pt = []
             for s in levels:
-                best, ba = 1e18, None
-                for mode, Pw in [('free', 0.0), ('stop', 0.0)] + [('charge', p) for p in charge_levels]:
+                best, ba = 1e18, ('free', 0.0)
+                modes = [('free', 0.0), ('stop', 0.0)] + [('charge', p) for p in charge_levels]
+                if forced[t]:
+                    # Zwangsladung mit voller Leistung; passt nichts mehr in den Akku, bleibt der Slot frei
+                    sn_f, _c = step(s, t, 'charge', charge_rate_kW)
+                    modes = [('charge', charge_rate_kW)] if sn_f - s >= 1 else [('free', 0.0)]
+                for mode, Pw in modes:
                     sn, c = step(s, t, mode, Pw)
                     if mode == 'charge' and sn - s < 1: continue
                     v = c + interp(V[t + 1], sn)
@@ -956,219 +992,18 @@ class dynamic:
 
         self.akkustand_neu(pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, limit, 1, Stundenteile, einspeisung)
         if(self.dyn_print_level >= 1):
-            print("DP-Planung: Restwert %.3f EUR/kWh, Einspeisung %s, Rechenzeit %.1f s" % (pterm, "ja" if feed_levels else "nein", _time.time() - t_start))
+            print("DP-Planung: Restwert %.3f EUR/kWh, Einspeisung %s, Zwangsladung (Preis < %s EUR/kWh): %d Slots, Rechenzeit %.1f s" % (pterm, "ja" if feed_levels else "nein", netzlade_preisschwelle, sum(forced), _time.time() - t_start))
         return pv_data_charge, einspeisung
-
-    def get_charge_stop(self, pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, current_charge_Wh, Stundenteile=1):
-        Akku_Verlust_Prozent = basics.getVarConf('dynprice','Akku_Verlust_Prozent', 'eval')
-        Gewinnerwartung_kW = basics.getVarConf('dynprice','Gewinnerwartung_kW', 'eval')
-        max_batt_dyn_ladung = basics.getVarConf('dynprice','max_batt_dyn_ladung', 'eval')
-        netzlade_preisschwelle = basics.getVarConf('dynprice','netzlade_preisschwelle', 'eval')
-        max_batt_dyn_ladung_W = int(battery_capacity_Wh * max_batt_dyn_ladung / 100)
-        if max_batt_dyn_ladung_W <= 0 or max_batt_dyn_ladung_W > battery_capacity_Wh:
-            max_batt_dyn_ladung_W = battery_capacity_Wh
-        # Ladewert ist -1 wenn kein Profilabler Preis
-        max_ladewert = charge_rate_kW * -1
-
-        # 1.) negative bzw. sehr niedrige Strompreise suchen und da Akku vollladen
-        # Akkustand ohne PV-Leistung ermitteln
-        self.akkustand_neu(pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, max_batt_dyn_ladung_W, 0, Stundenteile)
-        min_Preis_zeilen = [zeile for zeile in pv_data_charge if zeile[3] < netzlade_preisschwelle]
-        # noch nach Preis sortieren
-        min_Preis_zeilen = sorted(min_Preis_zeilen, key=lambda x: x[3])
-        if(self.dyn_print_level >= 3 and min_Preis_zeilen):
-            print("\n>> ******** Wenn Strompreis unter netzlade_preisschwelle ********")
-
-        for min_Preis_Std in min_Preis_zeilen:
-            charge_rate_kW_tmp = charge_rate_kW
-            spaeter_zeile_max_soc = [zeile for zeile in pv_data_charge if zeile[0] >= min_Preis_Std[0]]
-            zeile_max_soc = max(spaeter_zeile_max_soc, key=lambda x: x[4])
-            if (max_batt_dyn_ladung_W - zeile_max_soc[4] < charge_rate_kW): charge_rate_kW_tmp = int((max_batt_dyn_ladung_W - zeile_max_soc[4]) + 1.1)
-            if charge_rate_kW_tmp > 100:
-                min_Preis_Std[5]= charge_rate_kW_tmp * -1
-            # NOCHMAL: Akkustand ohne PV-Leistung ermitteln
-            self.akkustand_neu(pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, max_batt_dyn_ladung_W, 0, Stundenteile)
-            if(self.dyn_print_level >= 3):
-                headers = ["Ladezeitpunkt", "PV_Prognose (W)", "Verbrauch (W)", "Strompreis (€/kWh)", "Akku ("+str(current_charge_Wh)+"W)", "Ladewert"]
-                self.listAStable(headers, pv_data_charge, '>>')
-
-        if(self.dyn_print_level >= 3 and min_Preis_zeilen):
-            print(">> ******** ENDE: Wenn Strompreis unter netzlade_preisschwelle ********\n")
-
-        # 2.) alle Stunden in denen der Akku reicht auf 0 setzen, größte zuerst
-        self.akkustand_neu(pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, max_batt_dyn_ladung_W, 1, Stundenteile)
-        Zeilen = len(pv_data_charge)
-        while Zeilen > 0:
-            max_index = -1
-            max_preis = -1
-            Akkustand = -1
-            zeile_min_soc = min(pv_data_charge, key=lambda x: x[4])
-            # Suche nach dem größten Preis mit Spalte 5 = -0.01
-            for index, item in enumerate(pv_data_charge):
-                if item[5] == -0.01 and item[3] > max_preis:
-                    Verbrauch = item[2] - item[1]
-                    max_preis = item[3]
-                    max_index = index
-            # Keine Zeile mit -0.01 mehr übrig => fertig (sonst würde die letzte Zeile überschrieben)
-            if max_index == -1:
-                break
-            # Bewertung auf 0 setzen, wenn Akkustand reicht oder PV > Verbrauch, sonst -0.1
-            kleinster_SOC_nach_max_price = min(([zeile for zeile in pv_data_charge if zeile[0] >= pv_data_charge[max_index][0]]), key=lambda x: x[4])
-            if(self.dyn_print_level >= 4): print("++ kleinster_SOC_nach_max_price", kleinster_SOC_nach_max_price)
-            if kleinster_SOC_nach_max_price[4] - Verbrauch > minimum_batterylevel:
-                pv_data_charge[max_index][5] = 0
-            else:
-                pv_data_charge[max_index][5] = -0.1 
-
-            self.akkustand_neu(pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, max_batt_dyn_ladung_W, 1, Stundenteile)
-
-            if(self.dyn_print_level >= 4):
-                headers = ["Ladezeitpunkt", "PV_Prognose (W)", "Verbrauch (W)", "Strompreis (€/kWh)", "Akku ("+str(current_charge_Wh)+"W)", "Ladewert"]
-                self.listAStable(headers, pv_data_charge, '++')
-
-            Zeilen -= 1
-
-        # 3.) nächster Schritt Alle Zeiten mit -0.1 auf Zwangsladung oder Ladestopp prüfen
-        self.akkustand_neu(pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, max_batt_dyn_ladung_W, 1, Stundenteile)
-        Zeilen = sum(1 for row in pv_data_charge if len(row) > 5 and row[5] == -0.1)
-        SOC_ueber_Min = 0
-        while Zeilen > 0:
-            # Wenn kleinster SOC nicht erreicht Überschuss merken
-            zeile_min_soc = min(pv_data_charge, key=lambda x: x[4])
-            SOC_ueber_Min_tmp = zeile_min_soc[4]-minimum_batterylevel
-            SOC_ueber_Min = SOC_ueber_Min_tmp
-            if(self.dyn_print_level >= 3): print(">> Differenz zu minimalem SOC => SOC_ueber_Min: ", SOC_ueber_Min)
-            max_ladewert = charge_rate_kW * -1
-            zeile_max_price_Ladewert = 0
-            if(self.dyn_print_level >= 3):
-                headers = ["Ladezeitpunkt", "PV_Prognose (W)", "Verbrauch (W)", "Strompreis (€/kWh)", "Akku ("+str(current_charge_Wh)+"W)", "Ladewert"]
-                self.listAStable(headers, pv_data_charge, '>>')
-            # größten Preis wenn Spalte 5 noch -0.1 ist, also noch nicht behandelt
-            max_gefilterte_zeilen = [zeile for zeile in pv_data_charge if zeile[5] == -0.1]
-            if max_gefilterte_zeilen:
-                zeile_max_price = max(max_gefilterte_zeilen, key=lambda x: x[3])
-                if(self.dyn_print_level >= 3): print(">> \n>> zeile_max_price: ", zeile_max_price) 
-    
-            # Wenn zeile_max_price vorhanden, Batterieladung dafür suchen
-            if zeile_max_price:
-                zeile_max_price_Ladewert = -1
-                # Platzbedarf für eine weitere Ladung: ein Viertel der Laderate, bei engem
-                # Limit aber höchstens 10 % des nutzbaren Bereichs (sonst wird nie bis zum Limit geladen)
-                platz_bedarf = min(charge_rate_kW * 0.25, max(0, max_batt_dyn_ladung_W - minimum_batterylevel) * 0.1)
-                max_akkustand = max_batt_dyn_ladung_W - platz_bedarf
-                kleiner_gefilterte_zeilen = [zeile for zeile in pv_data_charge if zeile[0] < zeile_max_price[0] and zeile[4] < max_akkustand and zeile[5] != -1 and zeile[5] > charge_rate_kW * -1 and zeile_max_price[3] > zeile[3]]
-                kleinster_SOC_nach_max_price = min(([zeile for zeile in pv_data_charge if zeile[0] >= zeile_max_price[0]]), key=lambda x: x[4])
-                laden = 0
-                if kleinster_SOC_nach_max_price[4] - zeile_max_price[2] + zeile_max_price[1] < minimum_batterylevel: laden = 1
-                if(self.dyn_print_level >= 3): print(">> kleinster_SOC_nach_max_price, laden:", kleinster_SOC_nach_max_price, laden)
-
-                if kleiner_gefilterte_zeilen and laden == 1:
-                    if(self.dyn_print_level >= 3): print(">> ======== LADEN =======\n>> kleiner_gefilterte_zeilen für profit_price: ", kleiner_gefilterte_zeilen) 
-                    zeile_min_price = min(kleiner_gefilterte_zeilen, key=lambda x: x[3])
-                    # Laden nur wenn profitabel
-                    profit_price = round(zeile_min_price[3] * (1+(Akku_Verlust_Prozent/100)) + Gewinnerwartung_kW, 4)
-                    zeilen_index = next((i for i, row in enumerate(pv_data_charge) if zeile_min_price[0] in row))
-                    if(zeile_max_price[3] > profit_price):
-                        # Bei Ladung wird Verbrauch auch aus Netz gezogen + Ladeverlust anbringen
-                        min_net_power = pv_data_charge[zeilen_index][1] - pv_data_charge[zeilen_index][2]
-                        # Hier noch PV-Ladung auf max_batt_dyn_ladung des Akku begrenzen
-                        if min_net_power > charge_rate_kW: min_net_power = charge_rate_kW
-
-                        # Ladewert sollte nur so groß wie der Verbrauch sein
-                        if pv_data_charge[zeilen_index][5] < 0:
-                            max_ladewert_grenze_tmp = zeile_max_price[1] - zeile_max_price[2]
-                        else:
-                            max_ladewert_grenze_tmp = zeile_max_price[1] - zeile_max_price[2] - pv_data_charge[zeilen_index][1] + pv_data_charge[zeilen_index][2]
-
-                        # Abweichung vom SOC-Minimum berücksichtigen
-                        max_ladewert_grenze_tmp += SOC_ueber_Min
-                        # Hier noch Ladeverlust addieren
-                        max_ladewert_ohne_Ladeverlust = max_ladewert_grenze_tmp
-                        max_ladewert_grenze_tmp = int(max_ladewert_grenze_tmp * (1 + (Akku_Verlust_Prozent/200)))
-
-                        # wenn die eingesparte Energie schon höher ist als die benötigte
-                        if max_ladewert_grenze_tmp > 0: 
-                            if pv_data_charge[zeilen_index][5] > -2:
-                                max_ladewert_grenze_tmp = -2
-                            else:
-                                max_ladewert_grenze_tmp = 0
-
-                        max_ladewert_grenze = int(max_ladewert_grenze_tmp )
-
-                        if(self.dyn_print_level >= 3): print(">> Ladepunkt gefunden", zeile_max_price[3], ">", profit_price, pv_data_charge[zeilen_index],\
-                                                            "\n>> Ladung ohne und mit Laderverlust", max_ladewert_ohne_Ladeverlust, max_ladewert_grenze, "\n>> ")
-                        if max_ladewert_grenze > -1 or max_ladewert > charge_rate_kW * -1: max_ladewert = -1
-                        if max_ladewert_grenze > max_ladewert: max_ladewert = max_ladewert_grenze
-                        if pv_data_charge[zeilen_index][5] + max_ladewert > charge_rate_kW * -1:
-                            pv_data_charge[zeilen_index][5] = round(pv_data_charge[zeilen_index][5] + max_ladewert)
-                            zeile_max_price_Ladewert = 0
-                        else:
-                            # Wenn die Summe der Zwangsladungen größer als charge_rate_kW 
-                            if(self.dyn_print_level >= 3): print(">> charge_rate_kW + pv_data_charge[zeilen_index][5] + max_ladewert_grenze",charge_rate_kW , pv_data_charge[zeilen_index][5] , max_ladewert_grenze)
-                            if(self.dyn_print_level >= 3): print(">> SOC_ueber_Min:", SOC_ueber_Min)
-                            pv_data_charge[zeilen_index][5] = charge_rate_kW * -1
-                            zeile_max_price_Ladewert = -0.1
-
-                    else:
-                        if(self.dyn_print_level >= 3): print(">> Kein profitabler Preis gefunden:", zeile_max_price[3], ">", profit_price, pv_data_charge[zeilen_index]) 
-                        if(self.dyn_print_level >= 3): print(">> \n>>  ======== STOPPEN =======") 
-                        # Hier kleisten Preis der eine Entladung, und keinen PV-Überschuss hat suchen, sonnst kann man nichts einsparen
-                        # Nur Preise die kleiner zeile_max_price[3]
-                        kleiner_gefilterte_zeilen = [zeile for zeile in pv_data_charge if zeile[0] < zeile_max_price[0] and zeile[5] != -1 and zeile[5] >= -0.1 and zeile[1] - zeile[2] < 0 and zeile_max_price[3] > zeile[3]]
-                        if kleiner_gefilterte_zeilen:
-                            if(self.dyn_print_level >= 3): print(">> kleiner_gefilterte_zeilen für Ladestopp: ", kleiner_gefilterte_zeilen) 
-                            zeile_min_price = min(kleiner_gefilterte_zeilen, key=lambda x: x[3])
-                            zeilen_index_min_price = next((i for i, row in enumerate(pv_data_charge) if zeile_min_price[0] in row))
-    
-                            # Prüfen, welche Verbrauch am größten ist
-                            max_price_verbrauch = zeile_max_price[2] - zeile_max_price[1]
-                            if pv_data_charge[zeilen_index_min_price][5] == 0:
-                                kleiner_price_verbrauch = pv_data_charge[zeilen_index_min_price][2] - pv_data_charge[zeilen_index_min_price][1]
-                            else:
-                                kleiner_price_verbrauch = 0
-        
-                            if(self.dyn_print_level >= 3): print(">> \n>> max_price_verbrauch, kleiner_price_verbrauch, SOC_ueber_Min:",max_price_verbrauch, kleiner_price_verbrauch, SOC_ueber_Min) 
-                            # Wenn noch genügend Platz zum SOC-Minimum, Zeile auf entladen.
-                            if SOC_ueber_Min > max_price_verbrauch:
-                                SOC_ueber_Min -= max_price_verbrauch
-                                zeile_max_price_Ladewert = 0
-                            elif SOC_ueber_Min + kleiner_price_verbrauch > max_price_verbrauch:
-                                zeile_max_price_Ladewert = 0
-                                pv_data_charge[zeilen_index_min_price][5] = -1
-                                if(self.dyn_print_level >= 3): print(">> hier Entladung stoppen: ",pv_data_charge[zeilen_index_min_price])
-                            else:
-                                zeile_max_price_Ladewert = -0.1
-                                pv_data_charge[zeilen_index_min_price][5] = -1
-                                if(self.dyn_print_level >= 3): print(">> hier Entladung stoppen: ",pv_data_charge[zeilen_index_min_price])
-                        else:
-                            if(self.dyn_print_level >= 3): print(">> \n>> Kein kleinerer Preis für Ladestopp gefunden!\n>> ") 
-
-                else:
-                    if(self.dyn_print_level >= 3): print(">> \n>> Kein kleinerer Preis gefunden, oder Laden nicht nötig!\n>> ") 
-                    # Wenn gemerkte Energie größer als Verbrauch, dann 0 setzen
-                    if SOC_ueber_Min >  zeile_max_price[2]: zeile_max_price_Ladewert = 0
-                    if laden == 0: zeile_max_price_Ladewert = 0
-                        
-                        
-            # Finde Index der Zeile mit dem gesuchten Wert
-            zeilen_index_max_price = next((i for i, row in enumerate(pv_data_charge) if zeile_max_price[0] in row))
-            pv_data_charge[zeilen_index_max_price][5] = zeile_max_price_Ladewert
-            # Akkustände neu berechnen
-            self.akkustand_neu(pv_data_charge, minimum_batterylevel, akku_soc, charge_rate_kW, battery_capacity_Wh, max_batt_dyn_ladung_W, 1, Stundenteile)
-
-            Zeilen = sum(1 for row in pv_data_charge if len(row) > 5 and row[5] == -0.1)
-
-        # Wenn die Batterie leer ist, Ladestopp -1 auf 0 ändern, da ja nichts entladen werden kann 
-        for row in pv_data_charge:
-            if row[5] == -1 and row[4] < minimum_batterylevel * 1.05:
-                row[5] = 0
-
-        return(pv_data_charge)
-
 
     # Strompreise in SQLite_DB speichern
     def save_Strompreise(self, database, strompreise, priceforecast):
         verbindung = sqlite3.connect(database)
+        try:
+            return self._save_Strompreise(verbindung, strompreise, priceforecast)
+        finally:
+            verbindung.close()
+
+    def _save_Strompreise(self, verbindung, strompreise, priceforecast):
         zeiger = verbindung.cursor()
     
         # Wenn Datenbanktabelle strompreise noch nicht existiert, anlegen
@@ -1222,6 +1057,5 @@ class dynamic:
         """, priceforecast)
 
         verbindung.commit()
-        verbindung.close()
-    
+
         return ()
