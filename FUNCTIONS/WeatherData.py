@@ -1,9 +1,8 @@
 # Funktionen für die Gen24_Ladesteuerung
 from datetime import datetime, timedelta
 import os
+import sys
 import math
-import json
-import configparser
 import sqlite3
 from collections import defaultdict
 import FUNCTIONS.functions
@@ -21,27 +20,42 @@ class WeatherData:
             return self.create_database(path)
 
         # Prüfen, ob Datei eine gültige SQLite-DB ist
+        conn = None
+        gueltig = True
         try:
-            with sqlite3.connect(path) as conn:
-                conn.execute("SELECT name FROM sqlite_master LIMIT 1;")
+            conn = sqlite3.connect(path, timeout=30)
+            conn.execute("SELECT name FROM sqlite_master LIMIT 1;")
         except sqlite3.DatabaseError:
+            gueltig = False
+        finally:
+            if conn is not None:
+                conn.close()
+        if not gueltig:
             print("DB beschädigt oder ungültig. Neu erstellen.")
             os.remove(path)
-            self.create_database(path)
+            return self.create_database(path)
 
-    def create_database(self, path):
-        with sqlite3.connect(path) as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS weatherData (
-                    Zeitpunkt TEXT,
-                    Quelle TEXT,
-                    Prognose_W INTEGER,
-                    Gewicht REAL,
-                    Options TEXT,
-                    UNIQUE(Zeitpunkt, Quelle)
-                );
-            """)
-        print("DB",path,"wurde erstellt.")
+        # Gueltige DB: Tabelle trotzdem sicherstellen (z.B. DB ohne weatherData-Tabelle)
+        self.create_database(path, melden=False)
+
+    def create_database(self, path, melden=True):
+        conn = sqlite3.connect(path, timeout=30)
+        try:
+            with conn:
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS weatherData (
+                        Zeitpunkt TEXT,
+                        Quelle TEXT,
+                        Prognose_W INTEGER,
+                        Gewicht REAL,
+                        Options TEXT,
+                        UNIQUE(Zeitpunkt, Quelle)
+                    );
+                """)
+        finally:
+            conn.close()
+        if melden:
+            print("DB",path,"wurde erstellt.")
         # Hinweis: bei bereits bestehenden DBs mit "Gewicht INTEGER" ist keine
         # Migration noetig - SQLite erzwingt Spaltentypen nicht strikt (type
         # affinity), Fliesskommawerte wie 1.35 werden trotzdem korrekt als
@@ -86,7 +100,7 @@ class WeatherData:
 
     def storeWeatherData_SQL(self, data, quelle, gewicht_neu=-1, loesche_quelle='', offset_minutes=0):
         self.check_or_create_db('weatherData.sqlite')
-        verbindung = sqlite3.connect('weatherData.sqlite')
+        verbindung = sqlite3.connect('weatherData.sqlite', timeout=30)
         zeiger = verbindung.cursor()
         print_level = basics.getVarConf('env','print_level','eval')
         # Alte Einträge löschen die älter 60 Tage sind
@@ -101,6 +115,11 @@ class WeatherData:
         if offset_minutes != 0 and gewicht_neu != -1:
             data = self.apply_minute_offset(data, offset_minutes)
 
+        # Berechnete 'Prognose'/'Basis' unter 10W werden nicht gespeichert. Eine bereits
+        # gespeicherte hoehere Zeile derselben Stunde wuerde dann veraltet stehen bleiben:
+        # diese Zeilen muessen stattdessen aus der DB geloescht werden.
+        veraltet = [(entry[0], entry[1]) for entry in data
+                    if entry[1] in ("Prognose", "Basis") and entry[2] < 10]
         #Prognosen kleiner 10W löschen
         data = [entry for entry in data if entry[2] >= 10 or entry[1] == "Produktion"]
         # Alle Zeitpunkte der vorhandenen Prognose aufsammeln
@@ -159,12 +178,25 @@ class WeatherData:
             VALUES (?, ?, ?, ?, ?);
             """, data)
 
+            # Veraltete Prognose-/Basis-Zeilen (neuer Wert < 10W) entfernen
+            if veraltet:
+                zeiger.executemany("""
+                DELETE FROM weatherData
+                WHERE Zeitpunkt = ? AND Quelle = ?;
+                """, veraltet)
+
         except Exception as e:
             print("Fehler:", e)
             import traceback
             traceback.print_exc()
             print("ERROR :", self.now, "Die Prognosedaten von ", quelle, "konnten NICHT gespeichert werden!")
-            exit(0)
+            # Transaktion zuruecknehmen und Verbindung freigeben, sonst bleibt die DB gesperrt
+            try:
+                verbindung.rollback()
+            except sqlite3.Error:
+                pass
+            verbindung.close()
+            sys.exit(1)
 
         # Hier noch prüfen ob sich das gewicht_neu geändert hat und evtl. in DB ändern
         # Aber nur wenn gewicht_neu nicht -1, da es sonst nicht von einem Wetterdienst kommt
@@ -186,10 +218,7 @@ class WeatherData:
         return()
     
     def get_produktion_result(self, von_tag):
-        conn = sqlite3.connect('PV_Daten.sqlite')
-        verbindung = conn.cursor()
         heute = datetime.now().strftime('%Y-%m-%d 23:59:59')
-        aktuelle_Std = datetime.now().strftime('%Y-%m-%d %H:00:00')
         config = basics.loadConfig(['charge'])
         Max_Leistung = basics.getVarConf('Ladeberechnung','PV_Leistung_Watt','eval')
         # Der offset soll die Stunde in die Mitte der Produktion verschieben
@@ -218,16 +247,22 @@ class WeatherData:
         FROM ProduktionDiff
         WHERE Produktion >= 0;
         """
+        if not os.path.exists('PV_Daten.sqlite'):
+            # sqlite3.connect() wuerde sonst eine leere Datei anlegen
+            print("\nDie Datei PV_Daten.sqlite fehlt!")
+            print("Bitte 'python3 EnergyController.py logging' ausführen\n")
+            return([])
+        conn = sqlite3.connect('PV_Daten.sqlite', timeout=30)
+        verbindung = conn.cursor()
         try:
             verbindung.execute(sql_anweisung)
             DB_data = verbindung.fetchall()
-        except:
-            print("\nDie Datei PV_Daten.sqlite fehlt oder ist leer!")
+        except sqlite3.Error:
+            print("\nDie Tabelle pv_daten in PV_Daten.sqlite fehlt oder ist leer!")
             print("Bitte 'python3 EnergyController.py logging' ausführen\n")
             DB_data = []
-            DB_data.append((aktuelle_Std, 0),)
-            # Schließe die Verbindung
-            verbindung.close()
+        finally:
+            conn.close()
 
         Produktion = [] 
         Watt_zuvor = None
@@ -340,63 +375,36 @@ class WeatherData:
 
 
     def apply_tageskorrektur(self, Produktion, Prognose, min_werte=2, max_werte=3,
-                             schwelle=5, faktor_min=0.1, faktor_max=2.5,
-                             neuer_faktor=3.0, vortag_nutzen=True, vortag_min_faktor=0.0,
-                             trend_daempfung=0.5, rueckkehr_stunden=2.0,
-                             rueckkehr_nur_bei_trend=False, totband=None,
-                             starkband=(0.6, 1.6), rueckkehr_stunden_stark=6,
-                             vortag_rueckkehr=True, rueckkehr_stunden_vortag=None,
-                             korrektur_nur_unter=0.4, korrektur_nur_ab=None):
+                             schwelle=5, faktor_min=0.1, neuer_faktor=3.0,
+                             korrektur_unter=0.4, trend_daempfung=0.5,
+                             rueckkehr_stunden=6.0):
         """Gleicht die Prognose jeder Stunde mit der davor erzielten Produktion desselben
         Tages ab - fuer ALLE Tage der Prognose (auch vergangene).
 
-        Fuer jede Stunde t zaehlt nur die Produktion VOR t. Das entspricht dem Wissensstand
-        der Ladeberechnung in dieser Stunde, die Prognose in der DB bleibt daher auch fuer
-        vergangene Tage identisch mit der damals angewendeten Prognose. Die Funktion ist
-        unabhaengig von der aktuellen Uhrzeit (gleiche Eingabe -> gleiche Ausgabe).
+        Fuer Stunde t zaehlt nur die Produktion VOR t (Wissensstand der Ladeberechnung in
+        dieser Stunde). Gleiche Eingabe -> gleiche Ausgabe, unabhaengig von der Uhrzeit.
 
-        Ausgangswert (Niveau):
-        - Ab 2 gueltigen Produktionsstunden vor t (gleicher Tag) wird mit diesen 2 Werten
-          abgeglichen, ab 3 und mehr werden die letzten 3 Stunden verwendet (max_werte).
-        - Gueltig = Produktion UND Prognose der Stunde > schwelle (Uebergangsstunden
-          bei Sonnenauf-/-untergang verfaelschen sonst den Faktor).
+        Faktor:
+        - Es werden die letzten 2 bis 3 gueltigen Stunden (Produktion UND Prognose > schwelle)
+          verwendet. Fehlen am Tagesbeginn Werte, wird mit den letzten Stunden des Vortages
+          aufgefuellt.
         - Faktor = gewichtete Summe(Produktion) / gewichtete Summe(Prognose); die juengste
-          Stunde zaehlt am staerksten (neuer_faktor=3.0 -> Gewichte 1, 3, 9; 1.0 = gleich).
-        - Korrekturfenster: Die Korrektur wird nur angebracht, wenn der Faktor (s.o.) im Fenster
-          liegt. korrektur_nur_unter=0.4: nur wenn die Produktion der verwendeten Stunden weniger
-          als 40 % der normal berechneten Prognose erreicht (genau 40 % gelten als erreicht).
-          Sonst bleibt die normale Prognose unveraendert. korrektur_nur_ab=x: zusaetzlich nur ab
-          Faktor x korrigieren (Gegenrichtung). None = Grenze aus. totband bleibt zusaetzlich moeglich.
-        - Vortag (vortag_nutzen): Liegen vor t weniger als min_werte gueltige Stunden des Tages
-          vor (Tagesbeginn), wird mit den letzten gueltigen Stunden des Vortages auf bis zu
-          max_werte aufgefuellt (zaehlen dank Gewichtung am wenigsten). Optional nur, wenn
-          deren Faktor >= vortag_min_faktor ist (Standard 0 = immer).
+          Stunde zaehlt am staerksten (neuer_faktor=3.0 -> Gewichte 1, 3, 9).
+        - Korrigiert wird nur bei starkem Einbruch: Faktor < korrektur_unter (0.4), sonst
+          bleibt die Prognose unveraendert.
 
-        Rueckkehr zu normal:
-        - Der Abstand des Faktors zu 1.0 klingt mit dem Abstand zur letzten Messstunde
-          exponentiell ab (Zeitkonstante rueckkehr_stunden, 0 = aus), da Wolken-/Wetter-
-          schwankungen nicht lange anhalten.
-        - Starke Abweichungen (Faktor ausserhalb starkband, z.B. Schnee auf den Modulen,
-          dichter Nebel) halten laenger an: dafuer gilt rueckkehr_stunden_stark
-          (6 = langsam, 0 = gar keine Rueckkehr).
-        - Stammen die Werte nur vom Vortag (noch keine gueltige Produktion des Tages vor t),
-          klingt der Faktor ab dem Tagesbeginn (erste Stunde des Tages mit Prognose > schwelle)
-          exponentiell zu 1.0 ab: am Morgen gilt er voll, im Tagesverlauf wird die Prognose
-          wieder ungedaempft. Zeitkonstante wie oben (rueckkehr_stunden, bzw. _stark bei starker
-          Abweichung) oder rueckkehr_stunden_vortag (None = wie oben).
-          vortag_rueckkehr=False = fruehere Verhalten (Vortagsfaktor gilt den ganzen Tag, keine Rueckkehr).
-        - Optional: rueckkehr_nur_bei_trend=True -> Rueckkehr nur bei steigendem Trend;
-          totband=(unten, oben) -> innerhalb dieses Bereichs wird gar nicht korrigiert.
+        Trend (z.B. Schnee taut ab): Mit 3 Werten des Tages, deren Einzelfaktoren stetig
+        steigen und noch unter 1.0 liegen, wird die Steigung je Stunde (gedaempft mit
+        trend_daempfung) fortgeschrieben, maximal bis 1.0.
 
-        Trend (z.B. Schnee taut ab):
-        - Mit 3 Werten des Tages, deren Einzelfaktoren stetig steigen und noch unter 1.0
-          liegen, wird die Steigung je Stunde (gedaempft mit trend_daempfung) fortgeschrieben,
-          maximal bis 1.0.
+        Rueckkehr: Der Abstand des Faktors zu 1.0 klingt exponentiell ab (Zeitkonstante
+        rueckkehr_stunden) - ab der letzten Messstunde, bzw. ab Tagesbeginn (erste Stunde mit
+        Prognose > schwelle), wenn die Werte nur vom Vortag stammen.
         """
         fmt = "%Y-%m-%d %H:%M:%S"
         prog = {z: w for z, _, w, *_ in Prognose}
 
-        # Tagesbeginn je Tag: erste Stunde mit Prognose > schwelle (Bezug fuer das Abklingen von Vortagswerten)
+        # Tagesbeginn je Tag: erste Stunde mit Prognose > schwelle (Bezug fuer Vortagswerte)
         tagesbeginn = {}
         for z in sorted(prog):
             if prog[z] > schwelle and z[:10] not in tagesbeginn:
@@ -421,11 +429,9 @@ class WeatherData:
             n_heute = len(paare)
 
             # Tagesbeginn: mit den letzten gueltigen Stunden des Vortages auffuellen
-            if vortag_nutzen and n_heute < min_werte:
+            if n_heute < min_werte:
                 gestern = (datetime.strptime(tag, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
-                gest = paare_tag.get(gestern, [])[-(max_werte - n_heute):]
-                if gest and sum(w for _, w, _ in gest) / sum(p for _, _, p in gest) >= vortag_min_faktor:
-                    paare = gest + paare
+                paare = paare_tag.get(gestern, [])[-(max_werte - n_heute):] + paare
 
             if len(paare) < min_werte:
                 Korrigiert.append(entry)
@@ -439,18 +445,10 @@ class WeatherData:
             gewichte = [neuer_faktor ** i for i in range(len(paare))]
             summe_prod = sum(g * w for g, (_, w, _) in zip(gewichte, paare))
             summe_prog = sum(g * p for g, (_, _, p) in zip(gewichte, paare))
-            faktor = max(faktor_min, min(faktor_max, summe_prod / summe_prog))
+            faktor = max(faktor_min, summe_prod / summe_prog)
 
-            # Totband: normale Tagesschwankungen bleiben der normalen Prognose ueberlassen
-            if totband and totband[0] <= faktor <= totband[1]:
-                Korrigiert.append(entry)
-                continue
-
-            # Korrekturfenster: nur bei starkem Einbruch (bzw. ab Mindestfaktor) korrigieren
-            if korrektur_nur_unter is not None and faktor >= korrektur_nur_unter:
-                Korrigiert.append(entry)
-                continue
-            if korrektur_nur_ab is not None and faktor < korrektur_nur_ab:
+            # Nur bei starkem Einbruch korrigieren, sonst normale Prognose
+            if faktor >= korrektur_unter:
                 Korrigiert.append(entry)
                 continue
 
@@ -462,34 +460,22 @@ class WeatherData:
             # Trend: nur mit 3 Werten des Tages, stetig steigend und noch unter 1.0
             steigung = 0.0
             einzel = [w / p for _, w, p in paare]
-            if (n_heute >= 3 and len(paare) >= 3 and einzel[-1] < 1.0
+            if (n_heute >= 3 and einzel[-1] < 1.0
                     and all(a < b for a, b in zip(einzel, einzel[1:]))):
                 dauer = (zeiten[-1] - zeiten[0]).total_seconds() / 3600
                 if dauer > 0:
                     steigung = trend_daempfung * (einzel[-1] - einzel[0]) / dauer
 
-            tau = rueckkehr_stunden
-            if starkband and not (starkband[0] <= faktor <= starkband[1]):
-                tau = rueckkehr_stunden_stark   # starke Abweichung (Schnee, Nebel): laenger/ohne Rueckkehr
-            mit_rueckkehr = tau > 0 and paare[-1][0].startswith(tag)
-            if rueckkehr_nur_bei_trend and steigung <= 0:
-                mit_rueckkehr = False
-
             t = datetime.strptime(zeit, fmt)
             f = faktor + steigung * (t - t_ref).total_seconds() / 3600
             if steigung:
                 f = min(f, 1.0)
-            f = max(faktor_min, min(faktor_max, f))
-            if mit_rueckkehr:
-                d = (t - t_letzte).total_seconds() / 3600
-                f = 1.0 + (f - 1.0) * math.exp(-d / tau)
-            elif vortag_rueckkehr and not rueckkehr_nur_bei_trend and not paare[-1][0].startswith(tag):
-                # Faktor stammt nur vom Vortag: ab Tagesbeginn zu 1.0 abklingen lassen
-                tau_v = rueckkehr_stunden_vortag if rueckkehr_stunden_vortag is not None else tau
-                beginn = tagesbeginn.get(tag)
-                if tau_v > 0 and beginn is not None:
-                    d = max(0.0, (t - beginn).total_seconds() / 3600)
-                    f = 1.0 + (f - 1.0) * math.exp(-d / tau_v)
+
+            # Rueckkehr zu 1.0: ab letzter Messstunde (heute) bzw. ab Tagesbeginn (nur Vortagswerte)
+            ref = t_letzte if paare[-1][0].startswith(tag) else tagesbeginn.get(tag)
+            if ref is not None:
+                d = max(0.0, (t - ref).total_seconds() / 3600)
+                f = 1.0 + (f - 1.0) * math.exp(-d / rueckkehr_stunden)
 
             if print_level >= 3 and zeit == akt_Std:
                 print("DEBUG Tageskorrektur %s: %d Werte (%d vom Tag), Faktor %.3f, "
@@ -502,21 +488,22 @@ class WeatherData:
     def store_forecast_result(self):
         print_level = basics.getVarConf('env','print_level','eval')
         ForecastCalcMethod = basics.getVarConf('env','ForecastCalcMethod','str')
-        conn = sqlite3.connect('weatherData.sqlite')
+        conn = sqlite3.connect('weatherData.sqlite', timeout=30)
         cursor = conn.cursor()
     
-        # 'Prognose', 'Median', 'Produktion' ausschließen, da sie nicht zur Mittelbildung verwendet werden
+        # 'Basis', 'Prognose', 'Median', 'Produktion' ausschließen, da sie nicht zur Mittelbildung verwendet werden
         query = f"""
             SELECT Zeitpunkt, Prognose_W, Gewicht
             FROM weatherData
             WHERE
                 Prognose_W IS NOT NULL AND
                 Gewicht > 0 AND
-                Quelle NOT IN ('Prognose', 'Median', 'Produktion')
+                Quelle NOT IN ('Basis', 'Prognose', 'Median', 'Produktion')
             ORDER BY Zeitpunkt ASC
         """
         cursor.execute(query)
         rows = cursor.fetchall()
+        conn.close()  # Lesezugriff beendet, bevor unten geschrieben wird
 
         stundenwerte = defaultdict(list)
         akt_Std = self.now.strftime("%H:00:00")
@@ -557,7 +544,7 @@ class WeatherData:
                     result[zeit_str] = round(max(w for w, g in werte_gewichte))
                 else:
                     print("ERROR: Es wurde keine zulässige ForecastCalcMethod gefunden!!!")
-                    exit()
+                    sys.exit(1)
 
         DB_data = []
         Prognose = []
@@ -575,6 +562,8 @@ class WeatherData:
             #    (ab 2 Werten mit 2, ab 3 Werten mit 3 Werten).
             #    Die tagesangepasste Basis wird als 'Basis' gespeichert, sie entspricht damit
             #    dem Ergebnis ohne '+' (nur ohne die langfristige Optimierung).
+            #    Die Rohwerte der Wetterdienste (z.B. 'solcast.com') bleiben unberuehrt:
+            #    es wird nur die berechnete Basis (neue Liste, Quelle 'Basis') korrigiert.
             Basis_Tag = self.apply_tageskorrektur(Produktion, Basis)
             DB_data.extend(Basis_Tag)
             # 2. Langfristige Optimierung (Faktor je Uhrzeit aus der Historie) auf der
@@ -593,20 +582,25 @@ class WeatherData:
             
         # Speichern der Resultate  in DB
         self.storeWeatherData_SQL(DB_data, 'Basis, Prognose, Produktion', -1, loesche_quelle)
-        conn.close()
 
         return()
 
     def getSQLcurrentDayProduction(self, database):
+        verbindung = None
         try:
-            verbindung = sqlite3.connect(database)
+            verbindung = sqlite3.connect(database, timeout=30)
             zeiger = verbindung.cursor()
-            sql_anweisung = "SELECT MAX(DC_Produktion)- MIN(DC_Produktion) AS DC_Produktion from pv_daten where Zeitpunkt LIKE '" + self.now.strftime("%Y-%m-%d")+"%';"
+            sql_anweisung = "SELECT MAX(DC_Produktion)- MIN(DC_Produktion) AS DC_Produktion from pv_daten where Zeitpunkt LIKE '" + datetime.now().strftime("%Y-%m-%d")+"%';"
             zeiger.execute(sql_anweisung)
             row = zeiger.fetchall()
             currentDayProduction = round(row[0][0]/1000,1)
-        except:
+        except (sqlite3.Error, TypeError, IndexError):
+            # DB/Tabelle fehlt (sqlite3.Error), keine Zeilen (IndexError) oder
+            # keine Werte heute: MAX/MIN = NULL (TypeError)
             currentDayProduction = 0
+        finally:
+            if verbindung is not None:
+                verbindung.close()
 
         return (currentDayProduction)
 

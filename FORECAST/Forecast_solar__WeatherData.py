@@ -22,10 +22,20 @@ def loadLatestWeatherData(Quelle, Gewicht):
     az = basics.getVarConf('pv.strings','az','eval')
     kwp = basics.getVarConf('pv.strings','wp','eval') / 1000
     anzahl_strings = basics.getVarConf('pv.strings','anzahl','eval')
-    horizon2 = basics.getVarConf('pv.strings','horizon2','str')
-    dec2 = basics.getVarConf('pv.strings','dec2','eval')
-    az2 = basics.getVarConf('pv.strings','az2','eval')
-    kwp2 = basics.getVarConf('pv.strings','wp2','eval') / 1000
+    anzahl_cfg = anzahl_strings   # konfigurierte Stringanzahl (anzahl_strings wird unten evtl. auf 1 gesetzt)
+    # String 2 nur lesen, wenn er konfiguriert ist (sonst kann wp2/1000 bei fehlendem Eintrag abstuerzen)
+    if anzahl_cfg == 2:
+        horizon2 = basics.getVarConf('pv.strings','horizon2','str')
+        dec2 = basics.getVarConf('pv.strings','dec2','eval')
+        az2 = basics.getVarConf('pv.strings','az2','eval')
+        kwp2 = basics.getVarConf('pv.strings','wp2','eval') / 1000
+    else:
+        horizon2 = dec2 = az2 = kwp2 = None
+
+    # API-Key (steht bei Personal-Abos im Pfad der URL) nicht im Log ausgeben
+    def maske(text):
+        text = str(text)
+        return text.replace(api_key, '***') if api_key not in ('kein', '') else text
 
     # Unterscheidung zwischen Free, Personal und Personal Plus
     url_anfang ='https://api.forecast.solar'
@@ -40,7 +50,7 @@ def loadLatestWeatherData(Quelle, Gewicht):
             anzahl_strings = 1
 
     # resolution auf 60 Minuten, horizon und damping an die URL anhängen:
-    if api_pers_plus == 'ja' and basics.getVarConf('pv.strings','anzahl','eval') == 2:
+    if api_key != 'kein' and api_pers_plus == 'ja' and anzahl_cfg == 2:
         # hier gibt es nur noch eine URL zu veraendern
         url = url+'?resolution=60&horizon1={}&horizon2={}&damping={}'.format(horizon, horizon2, forecastdamping)
     else:
@@ -59,16 +69,26 @@ def loadLatestWeatherData(Quelle, Gewicht):
     try:
         try:
             apiResponse = requests.get(url, timeout=52.50)
-            print("DEBUG Wetter URL: "+url)
+            print("DEBUG Wetter URL: "+maske(url))
             if apiResponse.status_code == 200:
                 json_data1 = dict(json.loads(apiResponse.text))
             else:
                 print("### ERROR "+str(apiResponse.status_code)+":  Keine forecasts-Daten von api.forecast.solar")
-                exit()
+                sys.exit(1)
         except requests.exceptions.Timeout:
             print("### ERROR:  Timeout von api.forecast.solar")
-            exit()
+            sys.exit(1)
+        except requests.exceptions.RequestException as e:
+            print("### ERROR:  Verbindungsfehler zu api.forecast.solar: "+maske(e))
+            sys.exit(1)
+        except ValueError:
+            print("### ERROR:  Ungültige Antwort von api.forecast.solar")
+            sys.exit(1)
 
+        if not isinstance(json_data1.get('result'), dict):
+            print("### ERROR:  Unerwartete Antwort von api.forecast.solar (kein 'result'): "+maske(str(json_data1)[:200]))
+            sys.exit(1)
+        dict_watts = {}
         if isinstance(json_data1['result'], dict):
             dict_watts = {}
             for key, value in json_data1.get('result',{}).items():
@@ -78,22 +98,30 @@ def loadLatestWeatherData(Quelle, Gewicht):
         # Koordinaten müssen gleich sein, wegen zeitgleichem Sonnenauf- bzw. untergang 
         if anzahl_strings == 2:
             dict_watts = {}
-            dict_watt_hours = {}
 
             try:
                 apiResponse2 = requests.get(url2, timeout=52.50)
                 apiResponse2.raise_for_status()
-                print("DEBUG Wetter URL2: "+url2)
+                print("DEBUG Wetter URL2: "+maske(url2))
                 if apiResponse2.status_code == 200:
                     json_data2 = dict(json.loads(apiResponse2.text))
                 else:
                     print("### ERROR "+str(apiResponse2.status_code)+":  Keine forecasts-Daten String 2 von api.forecast.solar")
-                    exit()
+                    sys.exit(1)
             except requests.exceptions.Timeout:
                 print("### ERROR:  Timeout von api.forecast.solar")
-                exit()
+                sys.exit(1)
+            except requests.exceptions.RequestException as e:
+                print("### ERROR:  Fehler bei String 2 von api.forecast.solar: "+maske(e))
+                sys.exit(1)
+            except ValueError:
+                print("### ERROR:  Ungültige Antwort (String 2) von api.forecast.solar")
+                sys.exit(1)
 		
-            if isinstance(json_data1['result'], dict) and isinstance(json_data2['result'], dict):
+            if not isinstance(json_data2.get('result'), dict):
+                print("### ERROR:  Unerwartete Antwort von api.forecast.solar (String 2, kein 'result'): "+maske(str(json_data2)[:200]))
+                sys.exit(1)
+            if isinstance(json_data1['result'], dict):
                 for key, value in json_data1.get('result',{}).items():
                     dict_watts[key]=value
                 for key, value in json_data2.get('result',{}).items():
@@ -107,8 +135,9 @@ def loadLatestWeatherData(Quelle, Gewicht):
                 SQL_watts.append((key, Quelle, value, Gewicht, ''))
 
         return(SQL_watts)
-    except OSError:
-        exit()
+    except OSError as e:
+        print("### ERROR:  Fehler bei der Abfrage von api.forecast.solar: "+maske(e))
+        sys.exit(1)
         
     
 if __name__ == '__main__':
@@ -131,3 +160,4 @@ if __name__ == '__main__':
     else:
         print("Fehler bei Datenanforderung ", Quelle, ":")
         print(data)
+        sys.exit(1)

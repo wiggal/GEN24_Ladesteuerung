@@ -4,6 +4,7 @@ import os
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(SCRIPT_DIR))
 
+import ast
 import requests
 import datetime
 import FUNCTIONS.functions
@@ -14,7 +15,7 @@ try:
     from zoneinfo import ZoneInfo
 except ImportError:
     # Fallback für ältere Python-Versionen: Dummy-ZoneInfo
-    class ZoneInfo:
+    class ZoneInfo(datetime.tzinfo):
         def __init__(self, key):
             self.key = key
             # Für den aktuellen Zeitpunkt (Juni) ist CEST (UTC+2) relevant.
@@ -39,7 +40,7 @@ def compute_mean_field(data, prefix, target_field):
     ]
 
     if not relevant_keys:
-        return
+        return(data)
 
     # Die Zeitreihe(n) dieser Felder holen
     series_list = [data['hourly'][key] for key in relevant_keys]
@@ -115,12 +116,16 @@ def get_pv_forecast_icon_d2_cloud_layers(quelle, gewicht):
         }
 
         try:
-            response = requests.get(base_url, params=params)
+            response = requests.get(base_url, params=params, timeout=30)
             response.raise_for_status()
             data = response.json()
-        except requests.exceptions.RequestException as e:
+        except (requests.exceptions.RequestException, ValueError) as e:
             print(f"Fehler beim Abrufen der Daten von Open-Meteo: {e}")
-            return []
+            return None
+
+        if not isinstance(data, dict) or 'hourly' not in data:
+            print(f"### ERROR: Unerwartete Antwort von Open-Meteo (kein 'hourly'): {str(data)[:200]}")
+            return None
 
         # Mittelwerte berechnen
         data = compute_mean_field(data, 'global_tilted_irradiance_', 'global_tilted_irradiance')
@@ -144,7 +149,7 @@ def get_pv_forecast_icon_d2_cloud_layers(quelle, gewicht):
                     # --- Verstärkung des Bewölkungseinflusses ---
                     cloud_percentage = hourly_cloudcover[i] if hourly_cloudcover[i] is not None else 0
                     # Definition der Anpassungslogik des Bewölkungseinflusses 
-                    additional_cloud_reduction_factor = round((1 - (cloud_percentage/100) * 0.8 * cloudEffect),2) 
+                    additional_cloud_reduction_factor = max(0.0, round((1 - (cloud_percentage/100) * 0.8 * cloudEffect),2)) 
                     pv_watts_org = pv_watts
                     pv_watts *= additional_cloud_reduction_factor
                     if print_level >= 3:
@@ -156,6 +161,7 @@ def get_pv_forecast_icon_d2_cloud_layers(quelle, gewicht):
                 pv_forecast_data.append((formatted_timestamp, quelle, estimated_pv_watts, gewicht, ''))
         else:
             print("Unerwartetes Datenformat von Open-Meteo oder keine 'global_tilted_irradiance' verfügbar.")
+            return None
 
         SQL_watts_dict[string_zaehler] = pv_forecast_data
         string_zaehler += 1
@@ -193,10 +199,17 @@ if __name__ == "__main__":
     # In Liste umwandeln
     models = weather_models.split(',')
     # Ungültige Modelle filtern
-    invalid_models = [m for m in models if m not in valid_models]
+    # valid_models steht in der ini als Mengenschreibweise, z.B. {'icon_d2','icon_eu'}; exakt vergleichen
+    # (ein Textvergleich "m in valid_models" würde auch Teile wie 'icon' als gültig durchlassen)
+    try:
+        gueltig = ast.literal_eval(valid_models)
+        gueltig = set(gueltig) if isinstance(gueltig, (set, list, tuple)) else None
+    except (ValueError, SyntaxError):
+        gueltig = None
+    invalid_models = [m for m in models if m.strip() and (m not in gueltig if gueltig is not None else m not in valid_models)]
     if invalid_models:
         print("❌ Ungültige Modelle gefunden:", invalid_models)
-        exit()
+        sys.exit(1)
 
     try:
         local_timezone = ZoneInfo("Europe/Berlin")
@@ -215,4 +228,5 @@ if __name__ == "__main__":
         print(f'{Quelle} OK: Prognosedaten und Ergebnisse ({ForecastCalcMethod}) {now_local.strftime(format)} gespeichert.\n')
     else:
         print("Fehler bei Datenanforderung ", Quelle, ":")
+        sys.exit(1)
 

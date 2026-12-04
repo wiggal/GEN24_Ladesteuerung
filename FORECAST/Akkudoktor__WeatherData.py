@@ -1,5 +1,4 @@
 # skript von @tz8
-import time
 import sys
 import os
 
@@ -14,6 +13,15 @@ import json
 from collections import defaultdict
 import FUNCTIONS.functions
 import FUNCTIONS.WeatherData
+
+def _parse_zeit(text):
+    """API liefert je nach Version Zeitstempel mit oder ohne Sekundenbruchteil."""
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    raise ValueError(text)
 
 def loadLatestWeatherData(Quelle, Gewicht):
     # Werte für alle Strings
@@ -55,15 +63,29 @@ def loadLatestWeatherData(Quelle, Gewicht):
                 pvdaten = dict(json.loads(apiResponse.text))
             else:
                 print(f"### ERROR {apiResponse.status_code}: Keine forecasts-Daten von api.akkudoktor.net\n### ERROR Response Body: {apiResponse.text}")
-                exit()
+                sys.exit(1)
         except requests.exceptions.Timeout:
             print("### ERROR:  Timeout von api.akkudoktor.net")
-            exit()
+            sys.exit(1)
+        except requests.exceptions.RequestException as e:
+            print(f"### ERROR:  Verbindungsfehler zu api.akkudoktor.net: {e}")
+            sys.exit(1)
+        except ValueError:
+            print("### ERROR:  Ungültige Antwort von api.akkudoktor.net")
+            sys.exit(1)
+
+        if not isinstance(pvdaten.get('values'), list):
+            print(f"### ERROR:  Unerwartete Antwort von api.akkudoktor.net (kein 'values'): {str(pvdaten)[:200]}")
+            sys.exit(1)
 
         dict_watts = defaultdict(int)
         for stunden in pvdaten['values']:
             for stunde in stunden:
-                valueDate = datetime.strptime(stunde['datetime'], "%Y-%m-%dT%H:%M:%S.%f%z")
+                try:
+                    valueDate = _parse_zeit(stunde['datetime'])
+                except (ValueError, KeyError, TypeError):
+                    print("### ERROR:  Unerwartetes Zeitformat von api.akkudoktor.net: "+str(stunde)[:200])
+                    sys.exit(1)
                 valuePower = int(stunde['power'])
                 if valuePower > 0:
                     dict_watts[valueDate.strftime("%Y-%m-%d %H:%M:%S")] = valuePower
@@ -103,3 +125,4 @@ if __name__ == '__main__':
     else:
         print("Fehler bei Datenanforderung ", Quelle, ":")
         print(data)
+        sys.exit(1)

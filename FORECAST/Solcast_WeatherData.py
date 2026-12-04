@@ -7,9 +7,21 @@ sys.path.append(os.path.dirname(SCRIPT_DIR))
 import requests
 import json
 import time
+import calendar
 from datetime import datetime, timedelta
 import FUNCTIONS.functions
 import FUNCTIONS.WeatherData
+
+def _maskiere(text):
+    """Entfernt den API-Key aus Texten (URL, Fehlermeldungen), damit er nicht im Log landet."""
+    text = str(text)
+    try:
+        if api_key:
+            text = text.replace(str(api_key), '***')
+    except NameError:
+        pass
+    return text
+
 
 def _fetch_solcast(url, label, max_versuche=2, wartezeit=30):
     """
@@ -22,7 +34,7 @@ def _fetch_solcast(url, label, max_versuche=2, wartezeit=30):
     for versuch in range(1, max_versuche + 1):
         try:
             apiResponse = requests.get(url, timeout=99.50)
-            print("DEBUG Wetter URL ("+label+", Versuch "+str(versuch)+"): "+url)
+            print("DEBUG Wetter URL ("+label+", Versuch "+str(versuch)+"): "+_maskiere(url))
             if apiResponse.status_code == 200:
                 return dict(json.loads(apiResponse.text)), None
             elif apiResponse.status_code == 429:
@@ -38,7 +50,20 @@ def _fetch_solcast(url, label, max_versuche=2, wartezeit=30):
         except requests.exceptions.Timeout:
             print("### ERROR:  Timeout von api.solcast.com.au ("+label+")")
             return None, "Timeout ("+label+")"
+        except requests.exceptions.RequestException as e:
+            print("### ERROR:  Verbindungsfehler zu api.solcast.com.au ("+label+"): "+_maskiere(e))
+            return None, "Verbindungsfehler ("+label+"): "+_maskiere(e)
+        except ValueError:
+            print("### ERROR:  Ungültige Antwort von api.solcast.com.au ("+label+")")
+            return None, "Ungültige Antwort ("+label+")"
     return None, "Unbekannter Fehler ("+label+")"
+
+
+def _sommerzeit_utc(zeit_utc_str, fmt):
+    """1, wenn zum jeweiligen UTC-Zeitpunkt auf dem System Sommerzeit gilt, sonst 0.
+    Pro Zeitstempel berechnet (nicht nur fuer 'heute'), damit Zeitumstellungstage stimmen."""
+    ts = calendar.timegm(datetime.strptime(zeit_utc_str, fmt).timetuple())
+    return 1 if time.localtime(ts).tm_isdst > 0 else 0
 
 
 def loadLatestWeatherData(Quelle, Gewicht):
@@ -48,7 +73,6 @@ def loadLatestWeatherData(Quelle, Gewicht):
     SQL_watts = []
     heute = datetime.strftime(now, "%Y-%m-%d")
     morgen = datetime.strftime(now + timedelta(days=1), "%Y-%m-%d")
-    sommerzeit = time.localtime().tm_isdst
 
 
 
@@ -68,13 +92,13 @@ def loadLatestWeatherData(Quelle, Gewicht):
             # wenn zuviele Zugriffe
             istda = json_data1['response_status']['error_code']
             return(dict_watts, json_data1)
-        except:
+        except (KeyError, TypeError):
             Puffer = ['2000-01-01',5]
             try:
                 for wetterwerte in json_data1['forecasts']:
                     key_neu_1 = (wetterwerte['period_end'][:19]).replace('T',' ',1)
                     if ('00:00' in key_neu_1 and (heute in key_neu_1 or morgen in key_neu_1)):
-                        key_neu = datetime.strftime(datetime.strptime(key_neu_1, format) + timedelta(hours=Zeitzone+sommerzeit), format)
+                        key_neu = datetime.strftime(datetime.strptime(key_neu_1, format) + timedelta(hours=Zeitzone+_sommerzeit_utc(key_neu_1, format)), format)
                         #hier Werte mit NULLEN weg
                         if (wetterwerte['pv_estimate'] == 0):
                             if (Puffer[1] == 0):
@@ -87,7 +111,7 @@ def loadLatestWeatherData(Quelle, Gewicht):
                                 dict_watts[Puffer[0]] = Puffer[1]
                             Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor)]
                             dict_watts[key_neu] = int(wetterwerte['pv_estimate']*1000*KW_Faktor)
-            except:
+            except (KeyError, TypeError, ValueError):
                 print("Keine Daten für String1 von solcast.com.au")
                 
             if Strings == 2:
@@ -96,20 +120,20 @@ def loadLatestWeatherData(Quelle, Gewicht):
                     for wetterwerte in json_data2['forecasts']:
                         key_neu_1 = (wetterwerte['period_end'][:19]).replace('T',' ',1)
                         if ('00:00' in key_neu_1 and (heute in key_neu_1 or morgen in key_neu_1)):
-                            key_neu = datetime.strftime(datetime.strptime(key_neu_1, format) + timedelta(hours=Zeitzone+sommerzeit), format)
+                            key_neu = datetime.strftime(datetime.strptime(key_neu_1, format) + timedelta(hours=Zeitzone+_sommerzeit_utc(key_neu_1, format)), format)
                             #hier Werte mit NULLEN weg
                             if (wetterwerte['pv_estimate'] == 0):
                                 if (Puffer[1] == 0):
                                     Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor2)]
                                 else:
                                     Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor2)]
-                                    dict_watts[key_neu] = dict_watts[key_neu] + int(wetterwerte['pv_estimate']*1000*KW_Faktor2)
+                                    dict_watts[key_neu] = dict_watts.get(key_neu, 0) + int(wetterwerte['pv_estimate']*1000*KW_Faktor2)
                             else:
                                 if (Puffer[1] == 0):
-                                    dict_watts[Puffer[0]] = Puffer[1]
+                                    dict_watts.setdefault(Puffer[0], Puffer[1])
                                 Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor2)]
-                                dict_watts[key_neu] = dict_watts[key_neu] + int(wetterwerte['pv_estimate']*1000*KW_Faktor2)
-                except:
+                                dict_watts[key_neu] = dict_watts.get(key_neu, 0) + int(wetterwerte['pv_estimate']*1000*KW_Faktor2)
+                except (KeyError, TypeError, ValueError):
                     print("Keine Daten für String2 von solcast.com.au")
 
         #solcast_2.json Nun wieder nach Datum und Stunden sortieren
@@ -122,7 +146,7 @@ def loadLatestWeatherData(Quelle, Gewicht):
                 SQL_watts.append((key, Quelle, int(value), Gewicht, ''))
 
     except requests.exceptions.RequestException as error:
-            json_data1 = error
+        return(None, _maskiere(error))
 
     return(SQL_watts, json_data1)
 
@@ -157,4 +181,5 @@ if __name__ == '__main__':
         print(f'{Quelle} OK: Prognosedaten und Ergebnisse ({ForecastCalcMethod}) {now.strftime(format)} gespeichert.\n')
     else:
         print("Fehler bei Datenanforderung ", Quelle, ":")
-        print(data_err)
+        print(_maskiere(data_err))
+        sys.exit(1)

@@ -32,6 +32,11 @@ Konfiguration in CONFIG/weather_priv.ini
     ; Standorthoehe in Metern
     altitude = 520
 
+    Wechselrichter-Limit: wird aus CONFIG/charge_priv.ini gelesen (Schluessel WR_Kapazitaet, AC-Leistung
+    in Watt). Ist der Wert > 0, werden die DC-Leistungen aller Strings summiert und der Wechselrichter
+    EINMAL fuer die Summe gerechnet (inkl. Begrenzung auf WR_Kapazitaet). Fehlt der Wert oder ist er 0,
+    gilt das alte Verhalten (AC je String, Limit Wp*efficiency).
+
     Stationsnummern manuell nachschlagen: https://wettwarn.de/mosmix/mosmix.html
     (Azimuth-Konvention wie forecast.solar: 0=Sued, -90=Ost, 90=West)
 """
@@ -43,6 +48,8 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(SCRIPT_DIR))
 
 import io
+import json
+import math
 import re
 import zipfile
 from datetime import datetime
@@ -69,6 +76,8 @@ DWD_REQUEST_HEADERS = {
                   "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Accept": "text/plain,text/html,application/xhtml+xml,*/*",
 }
+
+STATION_CACHE_FILE = os.path.join(SCRIPT_DIR, "dwd_station_cache.json")
 
 MOSMIX_PARAMS = ["Rad1h", "TTT", "FF", "Neff"]
 
@@ -135,6 +144,33 @@ def get_station_name(station_id: str, timeout: int = 30) -> str:
     return ""
 
 
+def _lade_station_cache(lat, lon):
+    """Liefert die zuvor automatisch gefundene Station, wenn lat/lon unveraendert sind, sonst None."""
+    try:
+        with open(STATION_CACHE_FILE, "r", encoding="utf-8") as fh:
+            c = json.load(fh)
+        if abs(float(c["lat"]) - float(lat)) < 1e-6 and abs(float(c["lon"]) - float(lon)) < 1e-6 and c.get("station"):
+            return str(c["station"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _speichere_station_cache(lat, lon, station):
+    try:
+        with open(STATION_CACHE_FILE, "w", encoding="utf-8") as fh:
+            json.dump({"lat": float(lat), "lon": float(lon), "station": str(station)}, fh)
+    except OSError as e:
+        print(f"DEBUG DWD: Station-Cache konnte nicht geschrieben werden: {e}")
+
+
+def _loesche_station_cache():
+    try:
+        os.remove(STATION_CACHE_FILE)
+    except OSError:
+        pass
+
+
 def find_nearest_station(lat: float, lon: float, timeout: int = 30, debug: bool = True) -> str:
     """Laedt den DWD MOSMIX-Stationskatalog und findet die naeheste Station,
     fuer die tatsaechlich eine MOSMIX_L Datei existiert.
@@ -145,8 +181,10 @@ def find_nearest_station(lat: float, lon: float, timeout: int = 30, debug: bool 
 
     candidates = []
     for station_id, name, s_lat_f, s_lon_f in entries:
-        # grobe Distanz in Grad; fuer die Kandidatenauswahl (nicht fuer exakte Entfernung) ausreichend
-        dist = ((s_lat_f - lat) ** 2 + (s_lon_f - lon) ** 2) ** 0.5
+        # grobe Distanz in Grad; Laengengrad mit cos(lat) skaliert (1 Grad Laenge ist bei 48 Grad
+        # Breite nur ~74 km statt ~111 km), sonst werden Ost/West-Nachbarn zu weit eingestuft
+        dlon = (s_lon_f - lon) * math.cos(math.radians(lat))
+        dist = ((s_lat_f - lat) ** 2 + dlon ** 2) ** 0.5
         candidates.append((dist, station_id, name, s_lat_f, s_lon_f))
 
     candidates.sort(key=lambda c: c[0])
@@ -488,13 +526,44 @@ def model_pv_output(df: pd.DataFrame, lat: float, lon: float, altitude: float,
     dc = pvwatts_dc_power(poa_global, cell_temp, system_power_w, gamma_pdc=temp_coeff)
     ac = pvwatts_ac_power(dc, pdc0=system_power_w * efficiency).clip(lower=0)
 
-    result = pd.DataFrame({"ac_watts": ac}, index=times)
+    result = pd.DataFrame({"ac_watts": ac, "dc_watts": dc}, index=times)
     return result
 
 
 # ---------------------------------------------------------------------------
 # Integration in die EnergyWIGGAL-Struktur
 # ---------------------------------------------------------------------------
+
+# Wechselrichter-Limit aus charge_priv.ini (Abschnitt ggf. anpassen, falls WR_Kapazitaet dort in einem anderen steht)
+WR_CONFIG_SECTION = 'Ladeberechnung'
+WR_CONFIG_KEY = 'WR_Kapazitaet'
+
+
+def _lese_wr_kapazitaet():
+    """AC-Kapazitaet des Wechselrichters [W] aus der charge-Konfiguration; 0.0, wenn nicht lesbar.
+    Die charge-Konfiguration wird hier erst nach dem Einlesen der PV-Strings geladen (siehe Aufruf)."""
+    try:
+        basics.loadConfig(['charge'])
+        return float(basics.getVarConf(WR_CONFIG_SECTION, WR_CONFIG_KEY, 'eval') or 0)
+    except (Exception, SystemExit):
+        return 0.0
+
+
+def _zu_sql_zeilen(watts: pd.Series, Quelle, Gewicht, method_used):
+    """Wandelt eine Leistungs-Zeitreihe (UTC-Index) in DB-Zeilen um. method_used (Rad1h/Neff)
+    landet im Options-Feld, damit spaeter sichtbar bleibt, welche Methode verwendet wurde."""
+    # WICHTIG: DWD liefert UTC: tz_convert() rechnet tatsaechlich um (inkl. Sommerzeit),
+    # nicht nur tz-Info entfernen, sonst 1-2h Versatz.
+    # Rad1h-Bezugszeit: Summenwert der letzten Stunde [T-1h, T]; ein evtl. noetiger Korrekturversatz
+    # wird zentral ueber 'offset_minuten' (an storeWeatherData_SQL uebergeben) gehandhabt.
+    rows = []
+    for ts, value in watts.items():
+        key = ts.tz_convert("Europe/Berlin").strftime("%Y-%m-%d %H:%M:%S")
+        value = round(max(value, 0.0))
+        if value > 10:
+            rows.append((key, Quelle, value, Gewicht, method_used))
+    return rows
+
 
 def loadLatestWeatherData(Quelle, Gewicht):
     station_cfg = basics.getVarConf('dwd.mosmix', 'station', 'str')
@@ -506,14 +575,21 @@ def loadLatestWeatherData(Quelle, Gewicht):
     lat = basics.getVarConf('pv.strings', 'lat', 'eval')
     lon = basics.getVarConf('pv.strings', 'lon', 'eval')
 
+    station_aus_cache = False
     # 'none'/'auto'/leer -> automatische Stationssuche zu lat/lon
     if station_cfg is None or station_cfg.strip().lower() in ('none', 'auto', ''):
-        print("DEBUG DWD: keine Station konfiguriert, suche naechste verfuegbare Station...")
-        try:
-            station = find_nearest_station(lat, lon)
-        except Exception as e:
-            print(f"### ERROR: automatische Stationssuche fehlgeschlagen: {e}")
-            exit()
+        station = _lade_station_cache(lat, lon)
+        if station:
+            station_aus_cache = True
+            print(f"DEBUG DWD: verwende automatisch ermittelte Station {station} (aus Cache)")
+        else:
+            print("DEBUG DWD: keine Station konfiguriert, suche naechste verfuegbare Station...")
+            try:
+                station = find_nearest_station(lat, lon)
+            except Exception as e:
+                print(f"### ERROR: automatische Stationssuche fehlgeschlagen: {e}")
+                sys.exit(1)
+            _speichere_station_cache(lat, lon, station)
         # find_nearest_station() hat den Namen bereits mit ausgegeben, kein erneuter Katalogabruf noetig
     else:
         station = station_cfg
@@ -529,7 +605,10 @@ def loadLatestWeatherData(Quelle, Gewicht):
         df = fetch_mosmix_l(station)
     except Exception as e:
         print(f"### ERROR: MOSMIX_L Abruf fuer Station {station} fehlgeschlagen: {e}")
-        exit()
+        if station_aus_cache:
+            # Station evtl. nicht mehr verfuegbar -> beim naechsten Lauf neu suchen
+            _loesche_station_cache()
+        sys.exit(1)
 
     if "ghi" in df.columns and df["ghi"].dropna().any():
         use_cloud_fallback = False
@@ -540,12 +619,12 @@ def loadLatestWeatherData(Quelle, Gewicht):
         print(f"DEBUG DWD: Station {station} liefert kein Rad1h, nutze Wolken-Fallback (Neff)")
     else:
         print(f"### ERROR: Station {station} liefert weder Rad1h noch Neff - keine Prognose moeglich")
-        exit()
+        sys.exit(1)
 
-    # Pro String (dec/az/wp bzw. dec2/az2/wp2 usw.) separat modellieren, dann ueber
-    # weatherdata.sum_pv_data() zusammenfuehren
+    # Pro String (dec/az/wp bzw. dec2/az2/wp2 usw.) separat modellieren
     string_zaehler = 1
     SQL_watts_dict = {}
+    dc_summe = None
     while string_zaehler <= anzahl_strings:
         if string_zaehler == 1:
             suffix = ''
@@ -560,29 +639,22 @@ def loadLatestWeatherData(Quelle, Gewicht):
             efficiency=efficiency, temp_coeff=temp_coeff, use_cloud_fallback=use_cloud_fallback,
         )
 
-        # WICHTIG: DWD liefert UTC: tz_convert() rechnet tatsaechlich
-        # um (inkl. Sommerzeit), nicht nur tz-Info entfernen, sonst 1-2h Versatz.
-        #
-        # Hinweis Rad1h-Bezugszeit: laut DWD-Parameteruebersicht ist Rad1h ein
-        # Summenwert der "letzten 1 Stunde" (Intervall [T-1h, T]), kein Momentanwert AM
-        # Zeitpunkt T. Ein evtl. noetiger Korrekturversatz wird zentral ueber das
-        # bereits vorhandene 'offset_minuten' (siehe __main__, an storeWeatherData_SQL
-        # uebergeben) gehandhabt statt hier eine zweite, eigene Offset-Logik einzubauen.
-        pv_forecast_data = []
-        for ts, value in pv["ac_watts"].items():
-            ts_local = ts.tz_convert("Europe/Berlin")
-            key = ts_local.strftime("%Y-%m-%d %H:%M:%S")
-            value = round(max(value, 0.0))  # auf ganze Watt runden
-            if value > 10:
-                # method_used landet im Info-/Notiz-Feld der DB-Zeile 
-                # damit im Nachhinein sichtbar bleibt, ob
-                # Rad1h oder der Neff-Fallback verwendet wurde
-                pv_forecast_data.append((key, Quelle, value, Gewicht, ''))
-
-        SQL_watts_dict[string_zaehler] = pv_forecast_data
+        # Altes Verfahren (AC je String) und DC-Summe parallel vorhalten; entschieden wird nach der Schleife
+        SQL_watts_dict[string_zaehler] = _zu_sql_zeilen(pv["ac_watts"], Quelle, Gewicht, method_used)
+        dc_summe = pv["dc_watts"] if dc_summe is None else dc_summe + pv["dc_watts"]
         string_zaehler += 1
 
-    # Summierung ueber alle Strings 
+    # WR_Kapazitaet aus charge_priv.ini: wenn vorhanden, Wechselrichter einmal fuer die DC-Summe rechnen
+    wr_kapazitaet = _lese_wr_kapazitaet()
+    if wr_kapazitaet > 0 and dc_summe is not None:
+        print(f"DEBUG DWD: Wechselrichter-Limit WR_Kapazitaet = {wr_kapazitaet:.0f} W (Summenmodell)")
+        # pdc0 (DC-Nennleistung) so waehlen, dass die AC-Nennleistung des Wechselrichters
+        # (pdc0 * eta_inv_nom, eta_inv_nom=0.96) WR_Kapazitaet entspricht
+        pdc0_inv = wr_kapazitaet / 0.96
+        ac_summe = pvwatts_ac_power(dc_summe, pdc0=pdc0_inv).clip(lower=0)
+        SQL_watts_dict = {1: _zu_sql_zeilen(ac_summe, Quelle, Gewicht, method_used)}
+
+    # Zusammenfuehren (bei Summenmodell nur ein Block)
     SQL_watts = weatherdata.sum_pv_data(SQL_watts_dict)
 
     return SQL_watts
@@ -608,3 +680,4 @@ if __name__ == '__main__':
     else:
         print("Fehler bei Datenanforderung ", Quelle, ":")
         print(data)
+        sys.exit(1)
