@@ -1,5 +1,6 @@
-**[0.44.0] – 202X-XX-XX**  
+**[0.44.0] – 2026-12-06**  
 - DynamicPriceCheck.py: Nun auch Netzeinspeisung aus Akku möglich.  
+  **Änderung in CONFIG/dynprice.ini** Die 14 Zeilen ab **; Konfiguration Einspeisung** wurden eingefügt, in `priv.ini` evtl. nachziehen.  
 - Prognoseberechnung angepasst: Sie berücksichtigt die Produktion der letzten drei Stunden, und passt die Prognose darauf an.  
   Dadurch werden Situationen, wie z.B. Schnee auf den Modulen, oder örtlicher Nebel besser abgebildet.
 - Peakshaving angepasst. Echtes und identisches Peakshaving bei jedem negativen Faktor.  
