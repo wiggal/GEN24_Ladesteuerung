@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import time
 import traceback
 from datetime import datetime, timezone, timedelta
 from dataclasses import dataclass, field
@@ -20,6 +21,12 @@ from aiohttp import web
 WS_PORT = 8887
 HTTP_PORT = 8886
 TIME_SHIFT_SECONDS = 5
+# Mindestabstand (s) zwischen zwei Inverter-/DB-Lesezyklen, wenn apply_wallbox_settings() aufgerufen wird:
+# der Autosync liest bereits einmal pro Zyklus, Aufrufe direkt danach nutzen diese Werte weiter.
+REFRESH_MAX_AGE_S = 5.0
+# Nach einem Neustart mit wiederhergestellter Hausakkusperre: so lange nicht freigeben, damit sich die
+# Wallbox erst wieder melden und ihren Ladezustand (Charging) senden kann.
+SPERRE_RESTORE_GRACE_S = 120.0
 DEFAULT_CONNECTOR_ID = 1
 DEFAULT_IDTAG = "WattpilotUser"
 OCPP_PROTOCOLS = ['ocpp1.6', 'ocpp2.0.1', 'ocpp1.5']
@@ -58,7 +65,7 @@ config = basics.loadConfig(['default', 'charge'])
 # try to read configured log level; fallback handled below
 try:
     log_level = basics.getVarConf('wallbox', 'log_level', 'eval')
-except Exception:
+except (Exception, SystemExit):   # getVarConf beendet bei fehlendem Schlüssel per exit(1) -> SystemExit
     log_level = 3
 
 # ----------------------
@@ -123,6 +130,16 @@ def iso_now() -> str:
 
 def timestamp_ms_future(seconds: int = TIME_SHIFT_SECONDS) -> str:
     return str(int((datetime.now(timezone.utc) + timedelta(seconds=seconds)).timestamp() * 1000))
+
+_last_msg_id = 0
+
+def unique_msg_id(seconds: int = TIME_SHIFT_SECONDS) -> str:
+    """Eindeutige, numerische OCPP-Message-ID (Zeitstempel in ms wie bisher, aber streng monoton steigend).
+    Direkt aufeinanderfolgende Calls in derselben Millisekunde bekamen sonst dieselbe ID."""
+    global _last_msg_id
+    kandidat = int(timestamp_ms_future(seconds))
+    _last_msg_id = kandidat if kandidat > _last_msg_id else _last_msg_id + 1
+    return str(_last_msg_id)
 
 def charging_profile_payload(limit: float, phases: int) -> dict:
     return {
@@ -221,7 +238,7 @@ class ChargePointHandler:
         return await self._send_json(msg)
 
     async def send_call(self, action: str, payload: Optional[dict] = None) -> Optional[str]:
-        uid = timestamp_ms_future()
+        uid = unique_msg_id()
         msg = [2, uid, action, payload or {}]
         ok = await self._send_json(msg)
         return uid if ok else None
@@ -279,7 +296,10 @@ class ChargePointHandler:
             if action == "BootNotification":
                 await self.send_callresult(uid, {"currentTime": now_iso_future(), "interval": 300, "status": "Accepted"})
                 # refresh global/config values; apply verzögert damit StatusNotification zuerst eintreffen kann
-                self.manager.refresh_wallbox_settings(cp_id=self.state.cp_id, use_cache=True)
+                # nicht blockierend im Hintergrund (Inverter-API kann bis zum Timeout hängen)
+                self.manager.spawn_task(
+                    self.manager.refresh_wallbox_settings_async(cp_id=self.state.cp_id, max_age_s=REFRESH_MAX_AGE_S),
+                    name=f"boot_refresh-{self.state.cp_id}")
                 async def _delayed_apply(cp_id, delay=15):
                     await asyncio.sleep(delay)
                     await self.manager.apply_wallbox_settings(cp_id)
@@ -405,6 +425,9 @@ class OCPPManager:
         self.wb_hausakku_sperre: bool = False
         self._ec_lock = asyncio.Lock()  # EnergyController-Läufe nacheinander
         self._hausakku_sperre_aktiv: bool = False  # True, solange wir die Sperre gesetzt haben
+        self._sperre_release_nicht_vor: float = 0.0  # time.monotonic()-Grenze nach Wiederherstellung (s. u.)
+        self._refresh_lock = asyncio.Lock()          # DB-/Inverter-Lesen nicht parallel
+        self._last_refresh_mono: float = 0.0         # Zeitpunkt des letzten erfolgreichen Refresh
 
         # NextTrip (PV-Mode 4): von 3_tab_wallbox.php berechnete/gespeicherte Ladeslots
         # (Schluessel='wallbox', Zeit=eigene Slot-Zeit "HHMM", ID=Anfangszeit "HH:MM").
@@ -485,21 +508,53 @@ class OCPPManager:
     # ----------------------------
     # DB / Inverter Zugriff (einmal pro iteration)
     # ----------------------------
-    def refresh_wallbox_settings(self, cp_id: Optional[str] = None, use_cache: bool = True):
-        """
-        Liest DB-Konfiguration und Inverter-Werte.
-        Wenn use_cache=True (z.B. bei apply_wallbox_settings in Autosync) werden
-        bereits gelesene Globals nicht mehrfach überschrieben in derselben iteration.
-        cp_id kann angegeben werden, um basis-Werte für einen CP zurückzugeben.
-        """
-        # DB lesen
+    def _fetch_refresh_inputs(self):
+        """Blockierender Teil des Refresh: DB und Inverter-API lesen. Verändert keinen Zustand von self und
+        darf deshalb in einem Worker-Thread laufen (Inverter-HTTP-Timeout 10 s würde sonst den Event-Loop
+        blockieren). Rückgabe: (data, API), jeweils None bei Fehler.
+        get_API() beendet das Programm bei fehlenden Werten per exit(1) (SystemExit): das gilt für den
+        EnergyController (Cron) so, darf hier aber nicht den ganzen OCPP-Server beenden."""
         try:
             sqlall = FUNCTIONS.SQLall.sqlall()
             data = sqlall.getSQLsteuerdaten('wallbox', 'CONFIG/Prog_Steuerung.sqlite')
         except Exception:
             cwarn("DB-Lesen fehlgeschlagen; verwende existierende Defaults")
             data = None
+        try:
+            InverterApi = basics.get_inverter_class(class_type="Api")
+            API = InverterApi().get_API()
+        except (Exception, SystemExit):
+            API = None
+        return data, API
 
+    def refresh_wallbox_settings(self, cp_id: Optional[str] = None, use_cache: bool = True):
+        """Synchrone Variante (blockierend) für Aufrufer ausserhalb des Event-Loops und für Tests.
+        Im laufenden Server refresh_wallbox_settings_async() verwenden. use_cache wird nur noch aus
+        Kompatibilitätsgründen angenommen."""
+        data, API = self._fetch_refresh_inputs()
+        self._apply_refresh_inputs(data, API, cp_id)
+        self._last_refresh_mono = time.monotonic()
+
+    async def refresh_wallbox_settings_async(self, cp_id: Optional[str] = None, max_age_s: Optional[float] = None):
+        """Wie refresh_wallbox_settings(), aber ohne den Event-Loop zu blockieren (DB/Inverter im Thread).
+        max_age_s: ist der letzte Refresh jünger, wird nichts gelesen (z.B. apply_wallbox_settings direkt
+        nach dem Autosync-Refresh). None = immer lesen."""
+        def frisch() -> bool:
+            return max_age_s is not None and (time.monotonic() - self._last_refresh_mono) < max_age_s
+        if frisch():
+            return
+        async with self._refresh_lock:
+            if frisch():   # ein anderer Aufrufer hat währenddessen schon gelesen
+                return
+            loop = asyncio.get_running_loop()
+            data, API = await loop.run_in_executor(None, self._fetch_refresh_inputs)
+            self._apply_refresh_inputs(data, API, cp_id)
+            self._last_refresh_mono = time.monotonic()
+
+    def _apply_refresh_inputs(self, data, API, cp_id: Optional[str] = None):
+        """Übernimmt die gelesenen DB-Konfigurationswerte und Inverter-Werte in den Manager-Zustand
+        (läuft im Event-Loop, kein blockierender I/O ausser dem lokalen Strompreis-Lookup).
+        cp_id kann angegeben werden, um die DB_Conf-Zeile für einen CP zu loggen."""
         if data:
             # Defaults VOR dem try-Block setzen: verhindert NameError im cinfo()-Aufruf
             # weiter unten, falls die DB-Zeile ID=1 fehlt (row ist dann None) oder das
@@ -680,11 +735,10 @@ class OCPPManager:
                 )
 
 
-        # Inverter lesen (einmal pro Aufruf)
+        # Inverter-Werte (blockierend gelesen in _fetch_refresh_inputs)
         try:
-            InverterApi = basics.get_inverter_class(class_type="Api")
-            inverter_api = InverterApi()
-            API = inverter_api.get_API()
+            if API is None:
+                raise ValueError("keine Inverter-Daten")
             self.Netzbezug = float(API.get('aktuelleEinspeisung', 0) or 0)
             self.Produktion = float(API.get('aktuellePVProduktion', 0) or 0)
             self.Batteriebezug = float(API.get('aktuelleBatteriePower', 0) or 0)
@@ -882,12 +936,56 @@ class OCPPManager:
                     self._hausakku_sperre_aktiv = True
                 if ergebnis is True:
                     self._start_energycontroller()
-            elif self._hausakku_sperre_aktiv:
+            elif self._hausakku_sperre_aktiv and time.monotonic() >= self._sperre_release_nicht_vor:
                 if self._set_entlade_prozent(100) is not None:   # Slider frei, ChargeOption bleibt aktiv
                     self._hausakku_sperre_aktiv = False
                     self._start_energycontroller(danach_chargeoption_beenden=True)
         except Exception:
             cerr_exc("Hausakkusperre: Fehler bei der Zustandsprüfung")
+
+    def _restore_hausakku_sperre_state(self):
+        """Beim Start: wurde der Server bei aktiver Hausakkusperre beendet (Absturz, SIGKILL, Neustart), steht der
+        Slider noch auf 0 % und die ChargeOption-Zeile 24:01 hat einen Zeitstempel > 0 (nur diese Datei legt sie
+        an und setzt sie beim sauberen Aufheben auf 0). Dann gilt die Sperre wieder als von uns gesetzt, damit
+        der normale Sync sie freigibt, sobald kein Auto mehr lädt - sonst bliebe der Hausakku gesperrt."""
+        conn = None
+        try:
+            conn = sqlite3.connect(STEUERCODES_DB_PATH, timeout=5)
+            slider = conn.execute("SELECT Res_Feld1 FROM steuercodes WHERE Schluessel=? AND Zeit=?",
+                                  (HAUSAKKU_SPERRE_SCHLUESSEL, HAUSAKKU_SPERRE_ZEIT)).fetchone()
+            co = conn.execute("SELECT Options FROM steuercodes WHERE Schluessel=? AND Zeit=?",
+                              (CHARGEOPTION_SCHLUESSEL, CHARGEOPTION_ZEIT)).fetchone()
+        except Exception:
+            cerr_exc("Hausakkusperre: Zustand beim Start nicht lesbar")
+            return
+        finally:
+            if conn is not None:
+                conn.close()
+        try:
+            slider_wert = int(float(str(slider[0]).strip())) if slider else None
+        except Exception:
+            slider_wert = None
+        try:
+            co_ts = float(str(co[0]).strip()) if co else 0.0
+        except Exception:
+            co_ts = 0.0
+        if slider_wert == 0 and co_ts > 0:
+            self._hausakku_sperre_aktiv = True
+            self._sperre_release_nicht_vor = time.monotonic() + SPERRE_RESTORE_GRACE_S
+            self._set_entlade_prozent(0)   # ChargeOption gültig halten, damit EnergyController.py die Grenze zurücknehmen kann
+            cwarn("Hausakkusperre aus der DB wiederhergestellt (Server wurde bei aktiver Sperre beendet) - "
+                  "wird freigegeben, sobald kein Auto mehr lädt")
+
+    def release_hausakku_sperre_on_exit(self):
+        """Beim geordneten Beenden (SIGTERM/Strg+C/Fehler): selbst gesetzte Sperre freigeben (Slider 100 %).
+        Die ChargeOption bleibt gültig, sodass EnergyController.py die Entladegrenze beim nächsten Lauf
+        zurücknimmt. Bei SIGKILL läuft das nicht - dann greift _restore_hausakku_sperre_state() beim Start."""
+        try:
+            if self._hausakku_sperre_aktiv and self._set_entlade_prozent(100) is not None:
+                self._hausakku_sperre_aktiv = False
+                cinfo("Hausakkusperre beim Beenden freigegeben")
+        except Exception:
+            cerr_exc("Hausakkusperre: Freigabe beim Beenden fehlgeschlagen")
 
     # ----------------------------
     # NextTrip: Zeitfenster-Prüfung
@@ -1124,7 +1222,7 @@ class OCPPManager:
         # per-CP lock, um parallele Aufrufe zu serialisieren
         async with st.lock:
             # ensure global settings refreshed once before compute (could be optimized to call only by autosync)
-            self.refresh_wallbox_settings(cp_id=cp_id, use_cache=True)
+            await self.refresh_wallbox_settings_async(cp_id=cp_id, max_age_s=REFRESH_MAX_AGE_S)
             amp, phases, pv_mode, is_pv_controlled, amp_min = self.compute_limits_from_global(cp_id=cp_id)
 
             # ---- Nur Werte senden wenn Fahrzeug angesteckt ist ----
@@ -1848,7 +1946,7 @@ class OCPPManager:
                     cdebug("AutoSync: keine verbundenen Charge Points")
                 else:
                     # refresh DB/Inverter once per cycle
-                    self.refresh_wallbox_settings()
+                    await self.refresh_wallbox_settings_async()
                     # apply settings to each CP (serially to avoid heavy parallel DB calls)
                     for cp_id in list(self.states.keys()):
                         try:
@@ -1864,6 +1962,7 @@ class OCPPManager:
     # ----------------------------
     # Start Server (WebSocket + HTTP)
     async def start(self):
+        self._restore_hausakku_sperre_state()
         ws = ws_serve(self.on_connect, "0.0.0.0", self.ws_port, subprotocols=OCPP_PROTOCOLS)
 
         app = web.Application()

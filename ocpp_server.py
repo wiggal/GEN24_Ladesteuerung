@@ -6,7 +6,7 @@ Startet den OCPPManager FUNCTIONS/ocpp.py
 OCPP-Server (kompatibel mit websockets >=12 und <=11)
 Features:
  - WebSocket OCPP listener (WS port 8887)
- - HTTP-API (Port 8080) mit /list, /meter_values, /remote_start, /remote_stop, /set_pv_mode
+ - HTTP-API (Port 8886) mit /list, /meter_values, /reset_counter
  - Interne DB-basierte Steuerung: apply_wallbox_settings(cp_id)
  - Automatische Sync nach BootNotification und periodisch (AUTO_SYNC_INTERVAL)
  - Sendet SetChargingProfile NUR wenn sich Werte ändern (Ampere ODER Phasen)
@@ -28,6 +28,7 @@ Features:
 
 import asyncio
 import os
+import signal
 import sys
 
 # Arbeitsverzeichnis auf das Verzeichnis dieses Skripts setzen,
@@ -87,25 +88,79 @@ def setup_logging():
     logging.getLogger("websockets").setLevel(logging.WARNING)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
 
-def write_pid():
+def read_pid():
+    try:
+        with open(PID_FILE) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+def write_pid(pid=None):
     with open(PID_FILE, "w") as f:
-        f.write(str(os.getpid()))
+        f.write(str(pid if pid is not None else os.getpid()))
 
 def remove_pid():
+    """PID-Datei nur entfernen, wenn sie die EIGENE PID enthält (eine gescheiterte Zweitinstanz
+    darf die PID-Datei des laufenden Servers nicht löschen)."""
+    if read_pid() == os.getpid():
+        try:
+            os.remove(PID_FILE)
+        except OSError:
+            pass
+
+def find_other_instance_pid():
+    """PID eines bereits laufenden ocpp_server.py (nicht dieser Prozess) oder None. Nutzt /proc (Linux)."""
+    me = os.getpid()
     try:
-        os.remove(PID_FILE)
+        eintraege = os.listdir("/proc")
     except OSError:
-        pass
+        return None
+    for name in eintraege:
+        if not name.isdigit() or int(name) == me:
+            continue
+        try:
+            with open(f"/proc/{name}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        if args and b"python" in os.path.basename(args[0]) and any(a.endswith(b"ocpp_server.py") for a in args[1:]):
+            return int(name)
+    return None
+
+def _handle_sigterm(signum, frame):
+    # SIGTERM wie Strg+C behandeln, damit das finally unten (Freigabe der Hausakkusperre, PID-Datei) läuft
+    raise KeyboardInterrupt
 
 if __name__ == "__main__":
+    # Läuft schon ein Server? Dann keinen zweiten starten und die PID-Datei bei Bedarf reparieren
+    # (start_PythonScript.sh startet bei fehlender PID-Datei sonst bei jedem Cron-Lauf eine neue Instanz).
+    andere_pid = find_other_instance_pid()
+    if andere_pid is not None:
+        if read_pid() != andere_pid:
+            try:
+                write_pid(andere_pid)
+            except OSError:
+                pass
+        print(f"ocpp_server.py läuft bereits (PID {andere_pid}) - kein zweiter Start.")
+        sys.exit(0)
+
     setup_logging()
     write_pid()
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+    manager = None
+    exit_code = 0
     try:
         manager = OCPPManager()
         asyncio.run(manager.start())
     except KeyboardInterrupt:
-        print("Server wird beendet (KeyboardInterrupt).")
+        print("Server wird beendet (KeyboardInterrupt/SIGTERM).")
     except Exception as e:
+        import traceback
         print(f"Uncaught exception: {e}")
+        traceback.print_exc()
+        exit_code = 1
     finally:
+        if manager is not None:
+            manager.release_hausakku_sperre_on_exit()
         remove_pid()
+    sys.exit(exit_code)

@@ -15,7 +15,7 @@ $SERVER_PID_FILE = "/tmp/ocpp_server.pid";
 require_once "config_parser.php";
 global $PythonDIR;
 $GEN24_DIR = realpath(__DIR__ . '/' . $PythonDIR);
-$PYTHON_SERVER_CMD = "nohup python3 -u $GEN24_DIR/ocpp_server.py > /tmp/ocpp.log 2>&1 & echo $!";
+$PYTHON_SERVER_CMD = "nohup python3 -u $GEN24_DIR/ocpp_server.py >> /tmp/ocpp.log 2>&1 & echo $!";
 
 include 'SQL_steuerfunctions.php';
 require_once '3_funktion_wallbox.php';
@@ -100,7 +100,13 @@ if (isset($_POST['action'])) {
         if (!server_is_running($SERVER_PID_FILE)) {
             $pid = shell_exec($GLOBALS['PYTHON_SERVER_CMD']);
             $pid = trim($pid);
-            if ($pid !== '') {
+            // Der Server schreibt seine PID-Datei selbst (und repariert sie, falls schon eine Instanz läuft).
+            // Nicht blind überschreiben: sonst landet die PID einer sofort wieder beendeten Zweitinstanz
+            // in der Datei. Nur als Rückfall schreiben, wenn der Server nach ~3 s noch keine angelegt hat.
+            for ($i = 0; $i < 30 && !file_exists($GLOBALS['SERVER_PID_FILE']); $i++) {
+                usleep(100000);
+            }
+            if ($pid !== '' && !file_exists($GLOBALS['SERVER_PID_FILE'])) {
                 file_put_contents($GLOBALS['SERVER_PID_FILE'], $pid);
             }
         }
@@ -110,10 +116,19 @@ if (isset($_POST['action'])) {
         if (file_exists($GLOBALS['SERVER_PID_FILE'])) {
             $pid = intval(@file_get_contents($GLOBALS['SERVER_PID_FILE']));
             if ($pid > 0) {
-                if (function_exists('posix_kill')) {
-                    @posix_kill($pid, 9); // SIGKILL
-                } else {
-                    @shell_exec("kill -9 $pid");
+                // Erst SIGTERM: der Server gibt dabei eine selbst gesetzte Hausakkusperre frei und räumt auf.
+                // Nur wenn er nach 5 s noch läuft, SIGKILL.
+                $hat_posix = function_exists('posix_kill');
+                $lebt = function () use ($pid, $hat_posix) {
+                    return $hat_posix ? @posix_kill($pid, 0)
+                                      : (trim((string)@shell_exec("kill -0 $pid 2>/dev/null && echo 1")) === '1');
+                };
+                if ($hat_posix) { @posix_kill($pid, 15); } else { @shell_exec("kill -15 $pid"); }
+                for ($i = 0; $i < 50 && $lebt(); $i++) {
+                    usleep(100000);
+                }
+                if ($lebt()) {
+                    if ($hat_posix) { @posix_kill($pid, 9); } else { @shell_exec("kill -9 $pid"); }
                 }
             }
             @unlink($GLOBALS['SERVER_PID_FILE']);

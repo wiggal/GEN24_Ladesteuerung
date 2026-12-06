@@ -100,7 +100,8 @@ if [[ "$Wallboxsteuerung" -eq 1 ]]; then
     if ! server_is_running; then
         cd "$GEN24_Pfad" || exit 1
         #nohup /usr/bin/python3 -u ocpp_server.py > /tmp/ocpp.log 2>&1 &
-        nohup /usr/bin/python3 -u ocpp_server.py > /tmp/ocpp.log 2>&1 < /dev/null &
+        # >> statt >: sonst wird die Logdatei bei jedem Start geleert (auch bei gescheiterten Zweitstarts)
+        nohup /usr/bin/python3 -u ocpp_server.py >> /tmp/ocpp.log 2>&1 < /dev/null &
     fi
 # Wenn Wallboxsteuerung=0 ist, wird KEIN Stopp-Befehl ausgeführt.
 # Der Server läuft weiter, auch wenn er durch das Frontend gestartet wurde, und sollte nur dort gestoppt werden.
