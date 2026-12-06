@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 import os
 import sys
 import math
+import json
+import configparser
 import sqlite3
 from collections import defaultdict
 import FUNCTIONS.functions
@@ -20,42 +22,27 @@ class WeatherData:
             return self.create_database(path)
 
         # Prüfen, ob Datei eine gültige SQLite-DB ist
-        conn = None
-        gueltig = True
         try:
-            conn = sqlite3.connect(path, timeout=30)
-            conn.execute("SELECT name FROM sqlite_master LIMIT 1;")
+            with sqlite3.connect(path) as conn:
+                conn.execute("SELECT name FROM sqlite_master LIMIT 1;")
         except sqlite3.DatabaseError:
-            gueltig = False
-        finally:
-            if conn is not None:
-                conn.close()
-        if not gueltig:
             print("DB beschädigt oder ungültig. Neu erstellen.")
             os.remove(path)
-            return self.create_database(path)
+            self.create_database(path)
 
-        # Gueltige DB: Tabelle trotzdem sicherstellen (z.B. DB ohne weatherData-Tabelle)
-        self.create_database(path, melden=False)
-
-    def create_database(self, path, melden=True):
-        conn = sqlite3.connect(path, timeout=30)
-        try:
-            with conn:
-                conn.execute("""
-                    CREATE TABLE IF NOT EXISTS weatherData (
-                        Zeitpunkt TEXT,
-                        Quelle TEXT,
-                        Prognose_W INTEGER,
-                        Gewicht REAL,
-                        Options TEXT,
-                        UNIQUE(Zeitpunkt, Quelle)
-                    );
-                """)
-        finally:
-            conn.close()
-        if melden:
-            print("DB",path,"wurde erstellt.")
+    def create_database(self, path):
+        with sqlite3.connect(path) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS weatherData (
+                    Zeitpunkt TEXT,
+                    Quelle TEXT,
+                    Prognose_W INTEGER,
+                    Gewicht REAL,
+                    Options TEXT,
+                    UNIQUE(Zeitpunkt, Quelle)
+                );
+            """)
+        print("DB",path,"wurde erstellt.")
         # Hinweis: bei bereits bestehenden DBs mit "Gewicht INTEGER" ist keine
         # Migration noetig - SQLite erzwingt Spaltentypen nicht strikt (type
         # affinity), Fliesskommawerte wie 1.35 werden trotzdem korrekt als
@@ -100,7 +87,7 @@ class WeatherData:
 
     def storeWeatherData_SQL(self, data, quelle, gewicht_neu=-1, loesche_quelle='', offset_minutes=0):
         self.check_or_create_db('weatherData.sqlite')
-        verbindung = sqlite3.connect('weatherData.sqlite', timeout=30)
+        verbindung = sqlite3.connect('weatherData.sqlite')
         zeiger = verbindung.cursor()
         print_level = basics.getVarConf('env','print_level','eval')
         # Alte Einträge löschen die älter 60 Tage sind
@@ -218,7 +205,10 @@ class WeatherData:
         return()
     
     def get_produktion_result(self, von_tag):
+        conn = sqlite3.connect('PV_Daten.sqlite')
+        verbindung = conn.cursor()
         heute = datetime.now().strftime('%Y-%m-%d 23:59:59')
+        aktuelle_Std = datetime.now().strftime('%Y-%m-%d %H:00:00')
         config = basics.loadConfig(['charge'])
         Max_Leistung = basics.getVarConf('Ladeberechnung','PV_Leistung_Watt','eval')
         # Der offset soll die Stunde in die Mitte der Produktion verschieben
@@ -247,22 +237,16 @@ class WeatherData:
         FROM ProduktionDiff
         WHERE Produktion >= 0;
         """
-        if not os.path.exists('PV_Daten.sqlite'):
-            # sqlite3.connect() wuerde sonst eine leere Datei anlegen
-            print("\nDie Datei PV_Daten.sqlite fehlt!")
-            print("Bitte 'python3 EnergyController.py logging' ausführen\n")
-            return([])
-        conn = sqlite3.connect('PV_Daten.sqlite', timeout=30)
-        verbindung = conn.cursor()
         try:
             verbindung.execute(sql_anweisung)
             DB_data = verbindung.fetchall()
-        except sqlite3.Error:
-            print("\nDie Tabelle pv_daten in PV_Daten.sqlite fehlt oder ist leer!")
+        except:
+            print("\nDie Datei PV_Daten.sqlite fehlt oder ist leer!")
             print("Bitte 'python3 EnergyController.py logging' ausführen\n")
             DB_data = []
-        finally:
-            conn.close()
+            DB_data.append((aktuelle_Std, 0),)
+            # Schließe die Verbindung
+            verbindung.close()
 
         Produktion = [] 
         Watt_zuvor = None
@@ -376,8 +360,8 @@ class WeatherData:
 
     def apply_tageskorrektur(self, Produktion, Prognose, min_werte=2, max_werte=3,
                              schwelle=5, faktor_min=0.1, neuer_faktor=3.0,
-                             korrektur_unter=0.4, trend_daempfung=0.5,
-                             rueckkehr_stunden=6.0):
+                             korrektur_unter=0.4, korrektur_bis=0.7,
+                             trend_daempfung=0.5, rueckkehr_stunden=6.0):
         """Gleicht die Prognose jeder Stunde mit der davor erzielten Produktion desselben
         Tages ab - fuer ALLE Tage der Prognose (auch vergangene).
 
@@ -390,8 +374,10 @@ class WeatherData:
           aufgefuellt.
         - Faktor = gewichtete Summe(Produktion) / gewichtete Summe(Prognose); die juengste
           Stunde zaehlt am staerksten (neuer_faktor=3.0 -> Gewichte 1, 3, 9).
-        - Korrigiert wird nur bei starkem Einbruch: Faktor < korrektur_unter (0.4), sonst
-          bleibt die Prognose unveraendert.
+        - Korrekturstaerke: Bei Faktor <= korrektur_unter wird voll korrigiert, ab
+          korrektur_bis gar nicht, dazwischen laeuft die Staerke linear von 1 auf 0 aus.
+          So gibt es keinen Sprung, wenn der Faktor um die Schwelle schwankt.
+          korrektur_bis <= korrektur_unter ergibt die harte Schwelle (an/aus).
 
         Trend (z.B. Schnee taut ab): Mit 3 Werten des Tages, deren Einzelfaktoren stetig
         steigen und noch unter 1.0 liegen, wird die Steigung je Stunde (gedaempft mit
@@ -447,10 +433,12 @@ class WeatherData:
             summe_prog = sum(g * p for g, (_, _, p) in zip(gewichte, paare))
             faktor = max(faktor_min, summe_prod / summe_prog)
 
-            # Nur bei starkem Einbruch korrigieren, sonst normale Prognose
-            if faktor >= korrektur_unter:
+            # Korrekturstaerke: voll unter korrektur_unter, linear auslaufend bis korrektur_bis
+            if faktor >= max(korrektur_bis, korrektur_unter):
                 Korrigiert.append(entry)
                 continue
+            staerke = 1.0 if faktor <= korrektur_unter else \
+                (korrektur_bis - faktor) / (korrektur_bis - korrektur_unter)
 
             # Zeitpunkt, auf den sich das Niveau (gewichteter Faktor) bezieht
             t_ref = t_letzte - timedelta(hours=sum(
@@ -476,11 +464,12 @@ class WeatherData:
             if ref is not None:
                 d = max(0.0, (t - ref).total_seconds() / 3600)
                 f = 1.0 + (f - 1.0) * math.exp(-d / rueckkehr_stunden)
+            f = 1.0 + (f - 1.0) * staerke
 
             if print_level >= 3 and zeit == akt_Std:
                 print("DEBUG Tageskorrektur %s: %d Werte (%d vom Tag), Faktor %.3f, "
-                      "Steigung/h %.3f, angewendet %.3f"
-                      % (zeit, len(paare), n_heute, faktor, steigung, f))
+                      "Steigung/h %.3f, Staerke %.2f, angewendet %.3f"
+                      % (zeit, len(paare), n_heute, faktor, steigung, staerke, f))
 
             Korrigiert.append((zeit, entry[1], round(entry[2] * f), entry[3], entry[4]))
         return Korrigiert
@@ -488,7 +477,7 @@ class WeatherData:
     def store_forecast_result(self):
         print_level = basics.getVarConf('env','print_level','eval')
         ForecastCalcMethod = basics.getVarConf('env','ForecastCalcMethod','str')
-        conn = sqlite3.connect('weatherData.sqlite', timeout=30)
+        conn = sqlite3.connect('weatherData.sqlite')
         cursor = conn.cursor()
     
         # 'Basis', 'Prognose', 'Median', 'Produktion' ausschließen, da sie nicht zur Mittelbildung verwendet werden
@@ -503,7 +492,6 @@ class WeatherData:
         """
         cursor.execute(query)
         rows = cursor.fetchall()
-        conn.close()  # Lesezugriff beendet, bevor unten geschrieben wird
 
         stundenwerte = defaultdict(list)
         akt_Std = self.now.strftime("%H:00:00")
@@ -544,7 +532,7 @@ class WeatherData:
                     result[zeit_str] = round(max(w for w, g in werte_gewichte))
                 else:
                     print("ERROR: Es wurde keine zulässige ForecastCalcMethod gefunden!!!")
-                    sys.exit(1)
+                    exit()
 
         DB_data = []
         Prognose = []
@@ -582,15 +570,16 @@ class WeatherData:
             
         # Speichern der Resultate  in DB
         self.storeWeatherData_SQL(DB_data, 'Basis, Prognose, Produktion', -1, loesche_quelle)
+        conn.close()
 
         return()
 
     def getSQLcurrentDayProduction(self, database):
         verbindung = None
         try:
-            verbindung = sqlite3.connect(database, timeout=30)
+            verbindung = sqlite3.connect(database)
             zeiger = verbindung.cursor()
-            sql_anweisung = "SELECT MAX(DC_Produktion)- MIN(DC_Produktion) AS DC_Produktion from pv_daten where Zeitpunkt LIKE '" + datetime.now().strftime("%Y-%m-%d")+"%';"
+            sql_anweisung = "SELECT MAX(DC_Produktion)- MIN(DC_Produktion) AS DC_Produktion from pv_daten where Zeitpunkt LIKE '" + self.now.strftime("%Y-%m-%d")+"%';"
             zeiger.execute(sql_anweisung)
             row = zeiger.fetchall()
             currentDayProduction = round(row[0][0]/1000,1)
