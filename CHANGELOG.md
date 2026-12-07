@@ -1,3 +1,6 @@
+**[0.44.1] – 202X-XX-XX**  
+- Tageskorrektur mit neuer Variablen steuerbar.
+
 **[0.44.0] – 2026-12-06**  
 - DynamicPriceCheck.py: Nun auch Netzeinspeisung aus Akku möglich.  
   **Änderung in CONFIG/dynprice.ini** Die 14 Zeilen ab **; Konfiguration Einspeisung** wurden eingefügt, in `priv.ini` evtl. nachziehen.  
