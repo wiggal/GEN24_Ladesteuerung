@@ -251,164 +251,167 @@ Fast-forward
 <tr class="comment"><td colspan="2">; ForecastCalcMethod ist die Berechnungsmethode für die Prognose aus den Forecastwerten.<br>; Der mit ForecastCalcMethod berechnete Wert wird bei jeder Prognoseanforderung in die DB neu geschrieben,<br>; für alle gespeicherten Werte, auch die historischen.<br>; Gültige Werte: median | mittel | min | max<br>; Mit einem angehängten Plus kann der Wert jeder Methode mit gespeicherten Produktionsdaten optimiert werden.<br>; Gültige Werte: median+ | mittel+ | min+ | max+ </td></tr>
 <tr><td class="variablenname">ForecastCalcMethod</td>
 <td><input type="text" name="Zeile[4][1]" value="median" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[5]" value='' ></td></tr>
-<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[6]" value='[pv.strings]' >[pv.strings]</td></tr>
+<tr class="comment"><td colspan="2">; Tageskorrektur gleicht die berechnete Prognose mit der bereits erzielten Produktion des Tages ab<br>; (nur nach unten, bei starken Abweichungen). Die Prognosen der Wetterdienste bleiben unverändert.<br>; 0 = aus, 1 = volle Korrektur, Werte dazwischen (z.B. 0.5) wenden die Korrektur nur anteilig an. </td></tr>
+<tr><td class="variablenname">Tageskorrektur</td>
+<td><input type="text" name="Zeile[6][1]" value="1" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[7]" value='' ></td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[8]" value='[pv.strings]' >[pv.strings]</td></tr>
 <tr class="comment"><td colspan="2">; Für akkudoktor und openmeteo können hier mehrere Strings mit anderer Ausrichtung definiert werden,<br>; hier Anzahl eintragen, und die Daten der weiteren Strings analog zum 2. String eintragen<br>; forecast.solar kann aktuell nur 2 Strings verarbeiten </td></tr>
 <tr><td class="variablenname">anzahl</td>
-<td><input type="text" name="Zeile[8][1]" value="1" readonly></td></tr>
+<td><input type="text" name="Zeile[10][1]" value="1" readonly></td></tr>
 <tr class="comment"><td colspan="2">; lat und lon sind die Positionsdaten der Anlage bzw. des Strings. Nutze https://www.suncalc.org/ oder andere Tools zur Identifikation </td></tr>
 <tr><td class="variablenname">lat</td>
-<td><input type="text" name="Zeile[10][1]" value="44.444" readonly></td></tr>
+<td><input type="text" name="Zeile[12][1]" value="44.444" readonly></td></tr>
 <tr><td class="variablenname">lon</td>
-<td><input type="text" name="Zeile[11][1]" value="11.111" readonly></td></tr>
+<td><input type="text" name="Zeile[13][1]" value="11.111" readonly></td></tr>
 <tr class="comment"><td colspan="2">; wp ist die Modulleistung des Strings in W </td></tr>
 <tr><td class="variablenname">wp</td>
-<td><input type="text" name="Zeile[13][1]" value="5550" readonly></td></tr>
+<td><input type="text" name="Zeile[15][1]" value="5550" readonly></td></tr>
 <tr class="comment"><td colspan="2">; az ist der Azimuth der Anlage, also in welche Himmelsrichtung die Module ausgerichtet sind. -180 und 180 = Norden, -90 = Osten, 0 = Süden, 90 = Westen </td></tr>
 <tr><td class="variablenname">az</td>
-<td><input type="text" name="Zeile[15][1]" value="0" readonly></td></tr>
+<td><input type="text" name="Zeile[17][1]" value="0" readonly></td></tr>
 <tr class="comment"><td colspan="2">; dec ist der Winkel, in dem die Module verbaut sind, wobei 0 waagerecht liegen und 90 senkrecht stehend bedeutet </td></tr>
 <tr><td class="variablenname">dec</td>
-<td><input type="text" name="Zeile[17][1]" value="30" readonly></td></tr>
+<td><input type="text" name="Zeile[19][1]" value="30" readonly></td></tr>
 <tr class="comment"><td colspan="2">; horizon gibt mögliche Verschattungen pro String an, benutzt Akkudoktor und Forecast_solar mit api_key<br>; die 12 Zahlen werden in Grad angegeben und repräsentieren im Uhrzeigersinn in 30 Grad Schritten, beginnen bei Nord, den Horizont<br>; siehe https://doc.forecast.solar/horizon<br>; wenn zum Beispiel im Südwesten ein großer Baum Schatten wirft:<br>; 0,0,0,0,0,0,0,20,45,20,0,0 </td></tr>
 <tr><td class="variablenname">horizon</td>
-<td><input type="text" name="Zeile[19][1]" value="0,0,0,0,0,0,0,0,0,0,0,0" readonly></td></tr>
+<td><input type="text" name="Zeile[21][1]" value="0,0,0,0,0,0,0,0,0,0,0,0" readonly></td></tr>
 <tr class="comment"><td colspan="2">; wenn es einen 2. String gibt, dann hier die Werte analog zum ersten Anpassen: </td></tr>
 <tr><td class="variablenname">wp2</td>
-<td><input type="text" name="Zeile[21][1]" value="4440" readonly></td></tr>
+<td><input type="text" name="Zeile[23][1]" value="4440" readonly></td></tr>
 <tr><td class="variablenname">az2</td>
-<td><input type="text" name="Zeile[22][1]" value="0" readonly></td></tr>
+<td><input type="text" name="Zeile[24][1]" value="0" readonly></td></tr>
 <tr><td class="variablenname">dec2</td>
-<td><input type="text" name="Zeile[23][1]" value="10" readonly></td></tr>
+<td><input type="text" name="Zeile[25][1]" value="10" readonly></td></tr>
 <tr><td class="variablenname">horizon2</td>
-<td><input type="text" name="Zeile[24][1]" value="0,10,10,10,30,30,0,0,10,10,10,0" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[25]" value='' ></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[26]" value='' ></td></tr>
-<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[27]" value='[forecast.solar]' >[forecast.solar]</td></tr>
+<td><input type="text" name="Zeile[26][1]" value="0,10,10,10,30,30,0,0,10,10,10,0" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[27]" value='' ></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[28]" value='' ></td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[29]" value='[forecast.solar]' >[forecast.solar]</td></tr>
 <tr class="comment"><td colspan="2">; Wenn die Prognosekurve zur Produktionskurve generell verschoben ist, kann die Zeit hiermit um X Minuten verschoben werden<br>; Positive Werte = früher (nach links),negative = später (nach rechts). </td></tr>
 <tr><td class="variablenname">offset_minuten</td>
-<td><input type="text" name="Zeile[29][1]" value="0" readonly></td></tr>
+<td><input type="text" name="Zeile[31][1]" value="0" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Wenn api_key nicht &quot;kein&quot; ist, wird er für die Prognoseabfrage verwendet. </td></tr>
 <tr><td class="variablenname">api_key</td>
-<td><input type="text" name="Zeile[31][1]" value="kein" readonly></td></tr>
+<td><input type="text" name="Zeile[33][1]" value="kein" readonly></td></tr>
 <tr class="comment"><td colspan="2">; wenn ein API key vorhanden ist, können die Forecasts mit aktuellen Ertragswerten des Tages (aus der DB) verbessert werden.<br>; &quot;ja&quot; nutzt diese Funktion der API, &quot;nein&quot; nicht.<br>; Siehe https://doc.forecast.solar/actual </td></tr>
 <tr><td class="variablenname">forecastactual</td>
-<td><input type="text" name="Zeile[33][1]" value="nein" readonly></td></tr>
+<td><input type="text" name="Zeile[35][1]" value="nein" readonly></td></tr>
 <tr class="comment"><td colspan="2">; wenn &quot;damping&quot; eingesetzt werden soll, hier die entsprechenden Werte einstellen. &quot;0,0&quot; ist Standardwert (kein Damping)<br>; 0,0 bedeutet kein Damping, 0.25,0.75 bedeutet etwas damping am Morgen, hohes Damping am Nachmittag.<br>; beide Werte müssen zwischen 0 und 1 sein<br>; Siehe https://doc.forecast.solar/damping </td></tr>
 <tr><td class="variablenname">forecastdamping</td>
-<td><input type="text" name="Zeile[35][1]" value="0,0" readonly></td></tr>
+<td><input type="text" name="Zeile[37][1]" value="0,0" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Wenn ein api_pers_plus vorhanden ist (api_pers_plus = ja) können zwei Ausrichtungen in einer Abfrage behandelt werden. </td></tr>
 <tr><td class="variablenname">api_pers_plus</td>
-<td><input type="text" name="Zeile[37][1]" value="nein" readonly></td></tr>
+<td><input type="text" name="Zeile[39][1]" value="nein" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Gewicht ermöglicht eine höhere Gewichtung des Wetterdienstes (je größer der Wert, umso größer das Gewicht)<br>; Gewicht = 0; die Prognose wird nicht zur Berechnung der Durchschnittsprognose verwendet. </td></tr>
 <tr><td class="variablenname">Gewicht</td>
-<td><input type="text" name="Zeile[39][1]" value="1" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[40]" value='' ></td></tr>
-<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[41]" value='[akkudoktor]' >[akkudoktor]</td></tr>
+<td><input type="text" name="Zeile[41][1]" value="1" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[42]" value='' ></td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[43]" value='[akkudoktor]' >[akkudoktor]</td></tr>
 <tr class="comment"><td colspan="2">; spezifische Werte für die API von Andreas Schmitz, dem Akkudoktor https://www.youtube.com/@Akkudoktor<br>; weitere Infos unter https://api.akkudoktor.net/<br>; Wenn die Prognosekurve zur Produktionskurve generell verschoben ist, kann die Zeit hiermit um X Minuten verschoben werden<br>; Positive Werte = früher (nach links),negative = später (nach rechts). </td></tr>
 <tr><td class="variablenname">offset_minuten</td>
-<td><input type="text" name="Zeile[43][1]" value="0" readonly></td></tr>
+<td><input type="text" name="Zeile[45][1]" value="0" readonly></td></tr>
 <tr class="comment"><td colspan="2">; der Zellkoeffizient wird für die Berechnung der Verluste im Kontext herrschender Temperaturen genutzt </td></tr>
 <tr><td class="variablenname">cellco</td>
-<td><input type="text" name="Zeile[45][1]" value="-0.4" readonly></td></tr>
+<td><input type="text" name="Zeile[47][1]" value="-0.4" readonly></td></tr>
 <tr class="comment"><td colspan="2">; albedo ist der Reflexionsgrad des Untergrunds, auf dem die Zellen montiert sind. Siehe https://pv-navi.de/pv-navi-abc/albedo/ </td></tr>
 <tr><td class="variablenname">albedo</td>
-<td><input type="text" name="Zeile[47][1]" value="0.2" readonly></td></tr>
+<td><input type="text" name="Zeile[49][1]" value="0.2" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Gesamtleistung des Wechselrichters </td></tr>
 <tr><td class="variablenname">powerInverter</td>
-<td><input type="text" name="Zeile[49][1]" value="8000" readonly></td></tr>
+<td><input type="text" name="Zeile[51][1]" value="8000" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Effizienz des Wechselrichter </td></tr>
 <tr><td class="variablenname">inverterEfficiency</td>
-<td><input type="text" name="Zeile[51][1]" value="1" readonly></td></tr>
+<td><input type="text" name="Zeile[53][1]" value="1" readonly></td></tr>
 <tr class="comment"><td colspan="2">; spezifische Werte für eventuellen 2. String: </td></tr>
 <tr><td class="variablenname">cellco2</td>
-<td><input type="text" name="Zeile[53][1]" value="-0.4" readonly></td></tr>
+<td><input type="text" name="Zeile[55][1]" value="-0.4" readonly></td></tr>
 <tr><td class="variablenname">albedo2</td>
-<td><input type="text" name="Zeile[54][1]" value="0.2" readonly></td></tr>
+<td><input type="text" name="Zeile[56][1]" value="0.2" readonly></td></tr>
 <tr><td class="variablenname">powerInverter2</td>
-<td><input type="text" name="Zeile[55][1]" value="8000" readonly></td></tr>
+<td><input type="text" name="Zeile[57][1]" value="8000" readonly></td></tr>
 <tr><td class="variablenname">inverterEfficiency2</td>
-<td><input type="text" name="Zeile[56][1]" value="1" readonly></td></tr>
+<td><input type="text" name="Zeile[58][1]" value="1" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Gewicht ermöglicht eine höhere Gewichtung des Wetterdienstes (je größer der Wert, umso größer das Gewicht)<br>; Gewicht = 0; die Prognose wird nicht zur Berechnung der Durchschnittsprognose verwendet. </td></tr>
 <tr><td class="variablenname">Gewicht</td>
-<td><input type="text" name="Zeile[58][1]" value="1" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[59]" value='' ></td></tr>
-<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[60]" value='[solcast.com]' >[solcast.com]</td></tr>
+<td><input type="text" name="Zeile[60][1]" value="1" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[61]" value='' ></td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[62]" value='[solcast.com]' >[solcast.com]</td></tr>
 <tr class="comment"><td colspan="2">; Hier die Werte eintragen, wenn die Prognose mit Solcast_WeatherData.py von https://api.solcast.com.au geholt werden soll </td></tr>
 <tr><td class="variablenname">api_key</td>
-<td><input type="text" name="Zeile[62][1]" value="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" readonly></td></tr>
+<td><input type="text" name="Zeile[64][1]" value="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" readonly></td></tr>
 <tr><td class="variablenname">resource_id</td>
-<td><input type="text" name="Zeile[63][1]" value="xxxx-xxxx-xxxx-xxxx" readonly></td></tr>
+<td><input type="text" name="Zeile[65][1]" value="xxxx-xxxx-xxxx-xxxx" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Zeitversatz zu UTC, hier für Zeitzone Europe/Berlin UTC +1, Sommerzeit = +1 erfolgt nun automatisch. </td></tr>
 <tr><td class="variablenname">Zeitzone</td>
-<td><input type="text" name="Zeile[65][1]" value="+1" readonly></td></tr>
+<td><input type="text" name="Zeile[67][1]" value="+1" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Wenn die Prognosekurve zur Produktionskurve generell verschoben ist, kann die Zeit hiermit um X Minuten verschoben werden<br>; Positive Werte = früher (nach links),negative = später (nach rechts). </td></tr>
 <tr><td class="variablenname">offset_minuten</td>
-<td><input type="text" name="Zeile[67][1]" value="0" readonly></td></tr>
+<td><input type="text" name="Zeile[69][1]" value="0" readonly></td></tr>
 <tr><td class="variablenname">KW_Faktor</td>
-<td><input type="text" name="Zeile[68][1]" value="1.00" readonly></td></tr>
+<td><input type="text" name="Zeile[70][1]" value="1.00" readonly></td></tr>
 <tr class="comment"><td colspan="2">; spezifische Werte für eventuellen 2. String: </td></tr>
 <tr><td class="variablenname">resource_id2</td>
-<td><input type="text" name="Zeile[70][1]" value="xxxx-xxxx-xxxx-xxxx" readonly></td></tr>
+<td><input type="text" name="Zeile[72][1]" value="xxxx-xxxx-xxxx-xxxx" readonly></td></tr>
 <tr><td class="variablenname">KW_Faktor2</td>
-<td><input type="text" name="Zeile[71][1]" value="1.00" readonly></td></tr>
+<td><input type="text" name="Zeile[73][1]" value="1.00" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Gewicht ermöglicht eine höhere Gewichtung des Wetterdienstes ( je Größer der Wert umso größer das Gewicht)<br>; Gewicht = 0; die Prognose wird nicht zur Berechnung der Durchschnittsprognose verwendet. </td></tr>
 <tr><td class="variablenname">Gewicht</td>
-<td><input type="text" name="Zeile[73][1]" value="1" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[74]" value='' ></td></tr>
-<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[75]" value='[openmeteo]' >[openmeteo]</td></tr>
+<td><input type="text" name="Zeile[75][1]" value="1" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[76]" value='' ></td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[77]" value='[openmeteo]' >[openmeteo]</td></tr>
 <tr class="comment"><td colspan="2">; Infos zur API siehe https://open-meteo.com/en/docs<br>; Wenn die Prognosekurve zur Produktionskurve generell verschoben ist, kann die Zeit hiermit um X Minuten verschoben werden<br>; Positive Werte = früher (nach links),negative = später (nach rechts). </td></tr>
 <tr><td class="variablenname">offset_minuten</td>
-<td><input type="text" name="Zeile[77][1]" value="0" readonly></td></tr>
+<td><input type="text" name="Zeile[79][1]" value="0" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Faktor des zusätzlichen Bewölkungseinflusses<br>; 0 = kein Einfluss =&gt; 1.0 starker Einfluss </td></tr>
 <tr><td class="variablenname">cloudEffect</td>
-<td><input type="text" name="Zeile[79][1]" value="0" readonly></td></tr>
+<td><input type="text" name="Zeile[81][1]" value="0" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Basis-Effizienzfaktor (systemische Verluste, nicht-optimale Bedingungen) </td></tr>
 <tr><td class="variablenname">base_efficiency_factor</td>
-<td><input type="text" name="Zeile[81][1]" value="0.90" readonly></td></tr>
+<td><input type="text" name="Zeile[83][1]" value="0.90" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Getestete Wettermodelle, Programm überprüft auf dies Modelle<br>; Liste kann erweitert werden </td></tr>
 <tr><td class="variablenname">valid_models</td>
-<td><input type="text" name="Zeile[83][1]" value="{&#039;icon_d2&#039;,&#039;icon_eu&#039;,&#039;ecmwf_aifs025_single&#039;}" readonly></td></tr>
+<td><input type="text" name="Zeile[85][1]" value="{&#039;icon_d2&#039;,&#039;icon_eu&#039;,&#039;ecmwf_aifs025_single&#039;}" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Verwendetes Wettermodel, es können  auch mehrere angegeben werden, der Werte dann gemittelt werden.<br>; z.B. icon_d2,icon_eu </td></tr>
 <tr><td class="variablenname">weather_models</td>
-<td><input type="text" name="Zeile[85][1]" value="icon_d2" readonly></td></tr>
+<td><input type="text" name="Zeile[87][1]" value="icon_d2" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Gewicht ermöglicht eine höhere Gewichtung des Wetterdienstes (je größer der Wert, umso größer das Gewicht)<br>; Gewicht = 0; die Prognose wird nicht zur Berechnung der Durchschnittsprognose verwendet. </td></tr>
 <tr><td class="variablenname">Gewicht</td>
-<td><input type="text" name="Zeile[87][1]" value="1" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[88]" value='' ></td></tr>
-<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[89]" value='[dwd.mosmix]' >[dwd.mosmix]</td></tr>
+<td><input type="text" name="Zeile[89][1]" value="1" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[90]" value='' ></td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[91]" value='[dwd.mosmix]' >[dwd.mosmix]</td></tr>
 <tr class="comment"><td colspan="2">; auto = Suche mit Koordinaten oder feste Stationsnummer wie 10865 von https://www.dwd.de/DE/leistungen/met_verfahren_mosmix/mosmix_stationskatalog.html<br>; Grafische Darstellung siehe https://wettwarn.de/mosmix/mosmix.html </td></tr>
 <tr><td class="variablenname">station</td>
-<td><input type="text" name="Zeile[91][1]" value="auto" readonly></td></tr>
+<td><input type="text" name="Zeile[93][1]" value="auto" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Wenn die Prognosekurve zur Produktionskurve generell verschoben ist, kann die Zeit hiermit um X Minuten verschoben werden<br>; Positive Werte = früher (nach links),negative = später (nach rechts). </td></tr>
 <tr><td class="variablenname">offset_minuten</td>
-<td><input type="text" name="Zeile[93][1]" value="30" readonly></td></tr>
+<td><input type="text" name="Zeile[95][1]" value="30" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Basis-Effizienzfaktor (systemische Verluste, nicht-optimale Bedingungen) </td></tr>
 <tr><td class="variablenname">efficiency</td>
-<td><input type="text" name="Zeile[95][1]" value="0.965" readonly></td></tr>
+<td><input type="text" name="Zeile[97][1]" value="0.965" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Temperaturkoeffizient der Leistung deiner PV-Module, Typischer Wert für kristalline Silizium-Module: -0,3 % bis -0,45 % pro °C, also -0.003 bis -0.0045 als Dezimalwert. </td></tr>
 <tr><td class="variablenname">temp_coeff</td>
-<td><input type="text" name="Zeile[97][1]" value="-0.0038" readonly></td></tr>
+<td><input type="text" name="Zeile[99][1]" value="-0.0038" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Standorthoehe in Metern </td></tr>
 <tr><td class="variablenname">altitude</td>
-<td><input type="text" name="Zeile[99][1]" value="520" readonly></td></tr>
+<td><input type="text" name="Zeile[101][1]" value="520" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Gewicht ermöglicht eine höhere Gewichtung des Wetterdienstes (je größer der Wert, umso größer das Gewicht)<br>; Gewicht = 0; die Prognose wird nicht zur Berechnung der Durchschnittsprognose verwendet. </td></tr>
 <tr><td class="variablenname">Gewicht</td>
-<td><input type="text" name="Zeile[101][1]" value="1.0" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[102]" value='' ></td></tr>
-<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[103]" value='[solcast_ha]' >[solcast_ha]</td></tr>
+<td><input type="text" name="Zeile[103][1]" value="1.0" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[104]" value='' ></td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[105]" value='[solcast_ha]' >[solcast_ha]</td></tr>
 <tr class="comment"><td colspan="2">; Konfiguration für ADDONS/Solcast_WeatherData_from_HA_file.py von @roethigj<br>; Beschreibung siehe ADDONS/Solcast_WeatherData_from_HA_file.readme<br>; Hier den Pfad eintragen, wo die solecast.json vom HA Addon liegt<br>; (z.B. /usr/share/hassio/homeassistant/solcast.json) </td></tr>
 <tr><td class="variablenname">HA_weatherfile</td>
-<td><input type="text" name="Zeile[105][1]" value="/usr/share/hassio/homeassistant/solcast.json" readonly></td></tr>
+<td><input type="text" name="Zeile[107][1]" value="/usr/share/hassio/homeassistant/solcast.json" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Gewicht ermöglicht eine höhere Gewichtung des Wetterdienstes ( je Größer der Wert umso größer das Gewicht)<br>; Zeitversatz zu UTC, hier für Zeitzone Europe/Berlin UTC +1, Sommerzeit = +1 erfolgt nun automatisch. </td></tr>
 <tr><td class="variablenname">Zeitzone</td>
-<td><input type="text" name="Zeile[107][1]" value="+1" readonly></td></tr>
+<td><input type="text" name="Zeile[109][1]" value="+1" readonly></td></tr>
 <tr><td class="variablenname">KW_Faktor</td>
-<td><input type="text" name="Zeile[108][1]" value="1.00" readonly></td></tr>
+<td><input type="text" name="Zeile[110][1]" value="1.00" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Gewicht ermöglicht eine höhere Gewichtung des Wetterdienstes (je größer der Wert, umso größer das Gewicht)<br>; Gewicht = 0; die Prognose wird nicht zur Berechnung der Durchschnittsprognose verwendet. </td></tr>
 <tr><td class="variablenname">Gewicht</td>
-<td><input type="text" name="Zeile[110][1]" value="1" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[111]" value='' ></td></tr>
+<td><input type="text" name="Zeile[112][1]" value="1" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[113]" value='' ></td></tr>
 </table><div id="Hilfezu/CONFIG/weatherini"></div><br><center><a href="#Hilfezu/CONFIG/chargeini" style="font-size: 2.0rem; text-decoration: none;">▼</a>&nbsp;&nbsp;<button type="submit">Hilfe zu charge.ini</button>&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a></center><br><br><table><tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[0]" value='[Hinweis]' >[Hinweis]</td></tr>
 <tr class="comment"><td colspan="2">; Bitte die original charge.ini nicht ändern, da sie bei Updates überschrieben wird.<br>; Persönliche Anpassungen stattdessen in einer Kopie als charge_priv.ini ablegen. </td></tr>
 <tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[2]" value='[Ladeberechnung]' >[Ladeberechnung]</td></tr>
@@ -705,6 +708,6 @@ Fast-forward
 <tr><td class="variablenname">0.sichtbar</td>
 <td><input type="text" name="Zeile[62][1]" value="ein" readonly></td></tr>
 <tr><td colspan="2"><input type="hidden" name="Zeile[63]" value='' ></td></tr>
-</table><div id="Hilfezu/CONFIG//html/configini"></div><br /><br /><hr />Hilfe erzeugt am 30.11.2026 durch make_config_help.php&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a><br />
+</table><div id="Hilfezu/CONFIG//html/configini"></div><br /><br /><hr />Hilfe erzeugt am 07.12.2026 durch make_config_help.php&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a><br />
 </body>
 </html>

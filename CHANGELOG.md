@@ -1,5 +1,6 @@
 **[0.44.1] – 202X-XX-XX**  
 - Tageskorrektur mit neuer Variablen steuerbar.
+  **Änderung in CONFIG/weather.ini**  Variable `Tageskorrektur` eingeführt, in `priv.ini` evtl. nachziehen.  
 
 **[0.44.0] – 2026-12-06**  
 - DynamicPriceCheck.py: Nun auch Netzeinspeisung aus Akku möglich.  

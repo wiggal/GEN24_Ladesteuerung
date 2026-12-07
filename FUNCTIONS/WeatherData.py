@@ -361,7 +361,7 @@ class WeatherData:
     def apply_tageskorrektur(self, Produktion, Prognose, min_werte=2, max_werte=3,
                              schwelle=5, faktor_min=0.1, neuer_faktor=3.0,
                              korrektur_unter=0.4, korrektur_bis=0.7,
-                             trend_daempfung=0.5, rueckkehr_stunden=6.0):
+                             trend_daempfung=0.5, rueckkehr_stunden=6.0, intensitaet=1.0):
         """Gleicht die Prognose jeder Stunde mit der davor erzielten Produktion desselben
         Tages ab - fuer ALLE Tage der Prognose (auch vergangene).
 
@@ -378,6 +378,8 @@ class WeatherData:
           korrektur_bis gar nicht, dazwischen laeuft die Staerke linear von 1 auf 0 aus.
           So gibt es keinen Sprung, wenn der Faktor um die Schwelle schwankt.
           korrektur_bis <= korrektur_unter ergibt die harte Schwelle (an/aus).
+        - intensitaet (aus weather.ini [env] Tageskorrektur): 0 = aus, 1 = voll, dazwischen
+          wird die errechnete Korrektur nur anteilig angewendet.
 
         Trend (z.B. Schnee taut ab): Mit 3 Werten des Tages, deren Einzelfaktoren stetig
         steigen und noch unter 1.0 liegen, wird die Steigung je Stunde (gedaempft mit
@@ -387,6 +389,9 @@ class WeatherData:
         rueckkehr_stunden) - ab der letzten Messstunde, bzw. ab Tagesbeginn (erste Stunde mit
         Prognose > schwelle), wenn die Werte nur vom Vortag stammen.
         """
+        if intensitaet <= 0:
+            return list(Prognose)
+
         fmt = "%Y-%m-%d %H:%M:%S"
         prog = {z: w for z, _, w, *_ in Prognose}
 
@@ -464,7 +469,7 @@ class WeatherData:
             if ref is not None:
                 d = max(0.0, (t - ref).total_seconds() / 3600)
                 f = 1.0 + (f - 1.0) * math.exp(-d / rueckkehr_stunden)
-            f = 1.0 + (f - 1.0) * staerke
+            f = 1.0 + (f - 1.0) * staerke * intensitaet
 
             if print_level >= 3 and zeit == akt_Std:
                 print("DEBUG Tageskorrektur %s: %d Werte (%d vom Tag), Faktor %.3f, "
@@ -474,9 +479,23 @@ class WeatherData:
             Korrigiert.append((zeit, entry[1], round(entry[2] * f), entry[3], entry[4]))
         return Korrigiert
 
+    def _get_tageskorrektur_intensitaet(self):
+        """Liest weather.ini [env] Tageskorrektur: 0 = aus, 1 = voll, dazwischen anteilig.
+        Fehlt der Eintrag oder ist er ungueltig, gilt 1 (voll = bisheriges Verhalten)."""
+        try:
+            wert = float(basics.getVarConf('env', 'Tageskorrektur', 'eval'))
+        except Exception:
+            # optionaler Eintrag: je nach Konfig-Implementierung fehlt er als KeyError,
+            # None oder Text - in allen Faellen gilt der Standard
+            return 1.0
+        if wert != wert:  # NaN
+            return 1.0
+        return min(1.0, max(0.0, wert))
+
     def store_forecast_result(self):
         print_level = basics.getVarConf('env','print_level','eval')
         ForecastCalcMethod = basics.getVarConf('env','ForecastCalcMethod','str')
+        tageskorrektur = self._get_tageskorrektur_intensitaet()
         conn = sqlite3.connect('weatherData.sqlite')
         cursor = conn.cursor()
     
@@ -552,7 +571,7 @@ class WeatherData:
             #    dem Ergebnis ohne '+' (nur ohne die langfristige Optimierung).
             #    Die Rohwerte der Wetterdienste (z.B. 'solcast.com') bleiben unberuehrt:
             #    es wird nur die berechnete Basis (neue Liste, Quelle 'Basis') korrigiert.
-            Basis_Tag = self.apply_tageskorrektur(Produktion, Basis)
+            Basis_Tag = self.apply_tageskorrektur(Produktion, Basis, intensitaet=tageskorrektur)
             DB_data.extend(Basis_Tag)
             # 2. Langfristige Optimierung (Faktor je Uhrzeit aus der Historie) auf der
             #    tagesangepassten Basis: lernt nur die Abweichung, die die Tagesanpassung
@@ -562,7 +581,7 @@ class WeatherData:
             # Ermittelte Prognosedaten direkt als Prognose speichern, mit Tagesanpassung
             # (ab 2 Werten mit 2, ab 3 Werten mit 3 Werten).
             Prognose.extend([(ts, 'Prognose', val, '0', '') for ts, val in result.items()])
-            Prognose = self.apply_tageskorrektur(Produktion, Prognose)
+            Prognose = self.apply_tageskorrektur(Produktion, Prognose, intensitaet=tageskorrektur)
             loesche_quelle='Basis'
 
         # Prognose immer in DB
