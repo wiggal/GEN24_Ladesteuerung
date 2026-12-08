@@ -66,9 +66,32 @@ def _sommerzeit_utc(zeit_utc_str, fmt):
     return 1 if time.localtime(ts).tm_isdst > 0 else 0
 
 
+def _stundenwerte(forecasts, faktor, tage):
+    """
+    Bildet aus den 30-Minuten-Werten von Solcast Stundenwerte in Ortszeit.
+    Der Zeitstempel H steht (wie die 'Produktion' in WeatherData.py) fuer die
+    Zeit von H-30min bis H+30min. Gemittelt werden also die Werte mit
+    period_end H:00 und H:30. Unvollstaendige Stunden werden ausgelassen.
+    """
+    fmt = "%Y-%m-%d %H:%M:%S"
+    stunden = {}
+    for wert in forecasts:
+        ende = datetime.strptime(wert['period_end'][:19], "%Y-%m-%dT%H:%M:%S")
+        stunden.setdefault(ende.replace(minute=0), {})[ende.minute] = wert['pv_estimate']
+
+    ergebnis = {}
+    for mitte_utc, werte in sorted(stunden.items()):
+        if len(werte) != 2:
+            continue
+        utc = mitte_utc.strftime(fmt)
+        lokal = (mitte_utc + timedelta(hours=Zeitzone + _sommerzeit_utc(utc, fmt))).strftime(fmt)
+        if lokal[:10] in tage:
+            ergebnis[lokal] = int(sum(werte.values()) / 2 * 1000 * faktor)
+    return ergebnis
+
+
 def loadLatestWeatherData(Quelle, Gewicht):
     # Varablen definieren
-    format = "%Y-%m-%d %H:%M:%S"
     dict_watts = {}
     SQL_watts = []
     heute = datetime.strftime(now, "%Y-%m-%d")
@@ -93,46 +116,16 @@ def loadLatestWeatherData(Quelle, Gewicht):
             istda = json_data1['response_status']['error_code']
             return(dict_watts, json_data1)
         except (KeyError, TypeError):
-            Puffer = ['2000-01-01',5]
             try:
-                for wetterwerte in json_data1['forecasts']:
-                    key_neu_1 = (wetterwerte['period_end'][:19]).replace('T',' ',1)
-                    if ('00:00' in key_neu_1 and (heute in key_neu_1 or morgen in key_neu_1)):
-                        key_neu = datetime.strftime(datetime.strptime(key_neu_1, format) + timedelta(hours=Zeitzone+_sommerzeit_utc(key_neu_1, format)), format)
-                        #hier Werte mit NULLEN weg
-                        if (wetterwerte['pv_estimate'] == 0):
-                            if (Puffer[1] == 0):
-                                Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor)]
-                            else:
-                                Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor)]
-                                dict_watts[key_neu] = int(wetterwerte['pv_estimate']*1000*KW_Faktor)
-                        else:
-                            if (Puffer[1] == 0):
-                                dict_watts[Puffer[0]] = Puffer[1]
-                            Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor)]
-                            dict_watts[key_neu] = int(wetterwerte['pv_estimate']*1000*KW_Faktor)
+                dict_watts = _stundenwerte(json_data1['forecasts'], KW_Faktor, (heute, morgen))
             except (KeyError, TypeError, ValueError):
                 print("Keine Daten für String1 von solcast.com.au")
-                
+
             if Strings == 2:
-                Puffer = ['2000-01-01',5]
                 try:
-                    for wetterwerte in json_data2['forecasts']:
-                        key_neu_1 = (wetterwerte['period_end'][:19]).replace('T',' ',1)
-                        if ('00:00' in key_neu_1 and (heute in key_neu_1 or morgen in key_neu_1)):
-                            key_neu = datetime.strftime(datetime.strptime(key_neu_1, format) + timedelta(hours=Zeitzone+_sommerzeit_utc(key_neu_1, format)), format)
-                            #hier Werte mit NULLEN weg
-                            if (wetterwerte['pv_estimate'] == 0):
-                                if (Puffer[1] == 0):
-                                    Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor2)]
-                                else:
-                                    Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor2)]
-                                    dict_watts[key_neu] = dict_watts.get(key_neu, 0) + int(wetterwerte['pv_estimate']*1000*KW_Faktor2)
-                            else:
-                                if (Puffer[1] == 0):
-                                    dict_watts.setdefault(Puffer[0], Puffer[1])
-                                Puffer = [key_neu, int(wetterwerte['pv_estimate']*1000*KW_Faktor2)]
-                                dict_watts[key_neu] = dict_watts.get(key_neu, 0) + int(wetterwerte['pv_estimate']*1000*KW_Faktor2)
+                    werte2 = _stundenwerte(json_data2['forecasts'], KW_Faktor2, (heute, morgen))
+                    for key, value in werte2.items():
+                        dict_watts[key] = dict_watts.get(key, 0) + value
                 except (KeyError, TypeError, ValueError):
                     print("Keine Daten für String2 von solcast.com.au")
 
