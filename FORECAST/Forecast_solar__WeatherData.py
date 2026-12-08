@@ -37,6 +37,10 @@ def loadLatestWeatherData(Quelle, Gewicht):
         text = str(text)
         return text.replace(api_key, '***') if api_key not in ('kein', '') else text
 
+    # Alle Ausgaben mit DEBUG-Prefix, API-Key wird maskiert
+    def debug(text):
+        print("DEBUG " + maske(text))
+
     # Unterscheidung zwischen Free, Personal und Personal Plus
     url_anfang ='https://api.forecast.solar'
     url = url_anfang+'/estimate/watts/{}/{}/{}/{}/{}'.format(lat, lon, dec, az, kwp)
@@ -68,25 +72,25 @@ def loadLatestWeatherData(Quelle, Gewicht):
 
     try:
         try:
+            debug("Wetter URL: "+url)
             apiResponse = requests.get(url, timeout=52.50)
-            print("DEBUG Wetter URL: "+maske(url))
             if apiResponse.status_code == 200:
                 json_data1 = dict(json.loads(apiResponse.text))
             else:
-                print("### ERROR "+str(apiResponse.status_code)+":  Keine forecasts-Daten von api.forecast.solar")
+                debug("Fehler "+str(apiResponse.status_code)+" von api.forecast.solar (keine forecasts-Daten), Response Body: "+apiResponse.text[:200])
                 sys.exit(1)
         except requests.exceptions.Timeout:
-            print("### ERROR:  Timeout von api.forecast.solar")
+            debug("Timeout von api.forecast.solar")
             sys.exit(1)
         except requests.exceptions.RequestException as e:
-            print("### ERROR:  Verbindungsfehler zu api.forecast.solar: "+maske(e))
+            debug("Verbindungsfehler zu api.forecast.solar: "+str(e))
             sys.exit(1)
-        except ValueError:
-            print("### ERROR:  Ungültige Antwort von api.forecast.solar")
+        except (ValueError, TypeError):
+            debug("Ungültige Antwort von api.forecast.solar, Response Body: "+apiResponse.text[:200])
             sys.exit(1)
 
         if not isinstance(json_data1.get('result'), dict):
-            print("### ERROR:  Unerwartete Antwort von api.forecast.solar (kein 'result'): "+maske(str(json_data1)[:200]))
+            debug("Unerwartete Antwort von api.forecast.solar (kein 'result'): "+str(json_data1)[:200])
             sys.exit(1)
         dict_watts = {}
         if isinstance(json_data1['result'], dict):
@@ -100,26 +104,25 @@ def loadLatestWeatherData(Quelle, Gewicht):
             dict_watts = {}
 
             try:
+                debug("Wetter URL2: "+url2)
                 apiResponse2 = requests.get(url2, timeout=52.50)
-                apiResponse2.raise_for_status()
-                print("DEBUG Wetter URL2: "+maske(url2))
                 if apiResponse2.status_code == 200:
                     json_data2 = dict(json.loads(apiResponse2.text))
                 else:
-                    print("### ERROR "+str(apiResponse2.status_code)+":  Keine forecasts-Daten String 2 von api.forecast.solar")
+                    debug("Fehler "+str(apiResponse2.status_code)+" von api.forecast.solar (keine forecasts-Daten String 2), Response Body: "+apiResponse2.text[:200])
                     sys.exit(1)
             except requests.exceptions.Timeout:
-                print("### ERROR:  Timeout von api.forecast.solar")
+                debug("Timeout von api.forecast.solar (String 2)")
                 sys.exit(1)
             except requests.exceptions.RequestException as e:
-                print("### ERROR:  Fehler bei String 2 von api.forecast.solar: "+maske(e))
+                debug("Fehler bei String 2 von api.forecast.solar: "+str(e))
                 sys.exit(1)
-            except ValueError:
-                print("### ERROR:  Ungültige Antwort (String 2) von api.forecast.solar")
+            except (ValueError, TypeError):
+                debug("Ungültige Antwort (String 2) von api.forecast.solar, Response Body: "+apiResponse2.text[:200])
                 sys.exit(1)
-		
+
             if not isinstance(json_data2.get('result'), dict):
-                print("### ERROR:  Unerwartete Antwort von api.forecast.solar (String 2, kein 'result'): "+maske(str(json_data2)[:200]))
+                debug("Unerwartete Antwort von api.forecast.solar (String 2, kein 'result'): "+str(json_data2)[:200])
                 sys.exit(1)
             if isinstance(json_data1['result'], dict):
                 for key, value in json_data1.get('result',{}).items():
@@ -136,7 +139,7 @@ def loadLatestWeatherData(Quelle, Gewicht):
 
         return(SQL_watts)
     except OSError as e:
-        print("### ERROR:  Fehler bei der Abfrage von api.forecast.solar: "+maske(e))
+        debug("Fehler bei der Abfrage von api.forecast.solar: "+str(e))
         sys.exit(1)
         
     
@@ -158,6 +161,5 @@ if __name__ == '__main__':
         weatherdata.store_forecast_result()
         print(f'{Quelle} OK: Prognosedaten und Ergebnisse ({ForecastCalcMethod}) {now.strftime(format)} gespeichert.\n')
     else:
-        print("Fehler bei Datenanforderung ", Quelle, ":")
-        print(data)
+        print("DEBUG Fehler bei Datenanforderung "+Quelle+": "+str(data))
         sys.exit(1)

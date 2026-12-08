@@ -13,49 +13,52 @@ import FUNCTIONS.functions
 import FUNCTIONS.WeatherData
 
 def _maskiere(text):
-    """Entfernt den API-Key aus Texten (URL, Fehlermeldungen), damit er nicht im Log landet."""
+    """Entfernt API-Key und Resource-IDs (Site-IDs) aus Texten (URL, Fehlermeldungen, Debug), damit sie nicht im Log landen."""
     text = str(text)
-    try:
-        if api_key:
-            text = text.replace(str(api_key), '***')
-    except NameError:
-        pass
+    for geheim in ('api_key', 'resource_id', 'resource_id2'):
+        try:
+            wert = globals()[geheim]
+            if wert and wert != 'kein':
+                text = text.replace(str(wert), '***')
+        except KeyError:
+            pass
     return text
+
+
+def _debug(text):
+    """Alle Ausgaben mit DEBUG-Prefix, API-Key und Resource-IDs werden maskiert."""
+    print("DEBUG " + _maskiere(text))
 
 
 def _fetch_solcast(url, label, max_versuche=2, wartezeit=30):
     """
     Ruft eine Solcast-Forecast-URL ab.
     Bei 429 (Server überlastet) wird nach `wartezeit` Sekunden ein
-    weiterer Versuch unternommen. Der Fehler wird erst ausgegeben,
+    weiterer Versuch unternommen. Der Fehler wird erst zurückgegeben,
     wenn auch der letzte Versuch fehlschlägt.
     Rückgabe: (json_daten, None) bei Erfolg, (None, Fehlermeldung) bei Fehler.
+    Die Fehlermeldung wird im Hauptteil in einer DEBUG-Zeile ausgegeben.
     """
+    _debug("Wetter URL ("+label+"): "+url)
     for versuch in range(1, max_versuche + 1):
         try:
             apiResponse = requests.get(url, timeout=99.50)
-            print("DEBUG Wetter URL ("+label+", Versuch "+str(versuch)+"): "+_maskiere(url))
             if apiResponse.status_code == 200:
                 return dict(json.loads(apiResponse.text)), None
-            elif apiResponse.status_code == 429:
+            body = _maskiere(apiResponse.text)[:200]
+            if apiResponse.status_code == 429:
                 if versuch < max_versuche:
-                    print("### WARNUNG 429: Limit verbraucht oder Solcast-Server überlastet ("+label+"), Versuch "+str(versuch)+"/"+str(max_versuche)+". Warte "+str(wartezeit)+"s und versuche es erneut...")
+                    _debug("WARNUNG 429: Limit verbraucht oder Solcast-Server überlastet ("+label+"), Versuch "+str(versuch)+"/"+str(max_versuche)+", Response Body: "+body+". Warte "+str(wartezeit)+"s und versuche es erneut...")
                     time.sleep(wartezeit)
                     continue
-                print("### ERROR 429: Limit verbraucht oder Solcast-Server überlastet ("+label+") - auch nach "+str(max_versuche)+" Versuchen.")
-                return None, "429: Limit verbraucht oder Solcast-Server überlastet ("+label+")"
-            else:
-                print("### ERROR "+str(apiResponse.status_code)+":  Keine forecasts-Daten von api.solcast.com.au ("+label+")")
-                return None, "Fehler "+str(apiResponse.status_code)+" ("+label+")"
+                return None, "429: Limit verbraucht oder Solcast-Server überlastet ("+label+") - auch nach "+str(max_versuche)+" Versuchen, Response Body: "+body
+            return None, "Fehler "+str(apiResponse.status_code)+" von api.solcast.com.au ("+label+", keine forecasts-Daten), Response Body: "+body
         except requests.exceptions.Timeout:
-            print("### ERROR:  Timeout von api.solcast.com.au ("+label+")")
-            return None, "Timeout ("+label+")"
+            return None, "Timeout von api.solcast.com.au ("+label+")"
         except requests.exceptions.RequestException as e:
-            print("### ERROR:  Verbindungsfehler zu api.solcast.com.au ("+label+"): "+_maskiere(e))
-            return None, "Verbindungsfehler ("+label+"): "+_maskiere(e)
-        except ValueError:
-            print("### ERROR:  Ungültige Antwort von api.solcast.com.au ("+label+")")
-            return None, "Ungültige Antwort ("+label+")"
+            return None, "Verbindungsfehler zu api.solcast.com.au ("+label+"): "+_maskiere(e)
+        except (ValueError, TypeError):
+            return None, "Ungültige Antwort von api.solcast.com.au ("+label+"), Response Body: "+_maskiere(apiResponse.text)[:200]
     return None, "Unbekannter Fehler ("+label+")"
 
 
@@ -119,7 +122,7 @@ def loadLatestWeatherData(Quelle, Gewicht):
             try:
                 dict_watts = _stundenwerte(json_data1['forecasts'], KW_Faktor, (heute, morgen))
             except (KeyError, TypeError, ValueError):
-                print("Keine Daten für String1 von solcast.com.au")
+                _debug("Keine Daten für String1 von solcast.com.au")
 
             if Strings == 2:
                 try:
@@ -127,7 +130,7 @@ def loadLatestWeatherData(Quelle, Gewicht):
                     for key, value in werte2.items():
                         dict_watts[key] = dict_watts.get(key, 0) + value
                 except (KeyError, TypeError, ValueError):
-                    print("Keine Daten für String2 von solcast.com.au")
+                    _debug("Keine Daten für String2 von solcast.com.au")
 
         #solcast_2.json Nun wieder nach Datum und Stunden sortieren
         dict_watts = dict(sorted(dict_watts.items()))
@@ -173,6 +176,5 @@ if __name__ == '__main__':
         weatherdata.store_forecast_result()
         print(f'{Quelle} OK: Prognosedaten und Ergebnisse ({ForecastCalcMethod}) {now.strftime(format)} gespeichert.\n')
     else:
-        print("Fehler bei Datenanforderung ", Quelle, ":")
-        print(_maskiere(data_err))
+        _debug("Fehler bei Datenanforderung " + Quelle + ": " + _maskiere(data_err)[:200])
         sys.exit(1)

@@ -87,6 +87,11 @@ NS = {
 }
 
 
+def _debug(text):
+    """Alle Ausgaben mit DEBUG-Prefix (DWD Open Data braucht keinen API-Key, es muss nichts maskiert werden)."""
+    print("DEBUG DWD: " + str(text))
+
+
 def load_station_catalog(timeout: int = 30):
     """Laedt den DWD MOSMIX-Stationskatalog und liefert eine Liste von
     (station_id, name, lat, lon) Tupeln. Wird sowohl von find_nearest_station()
@@ -136,7 +141,8 @@ def get_station_name(station_id: str, timeout: int = 30) -> str:
     Gibt '' zurueck, falls nicht gefunden (z.B. bei Tippfehlern)."""
     try:
         entries, _ = load_station_catalog(timeout=timeout)
-    except requests.RequestException:
+    except requests.RequestException as e:
+        _debug(f"Stationsname konnte nicht ermittelt werden: {e}")
         return ""
     for sid, name, _, _ in entries:
         if sid == station_id:
@@ -161,7 +167,7 @@ def _speichere_station_cache(lat, lon, station):
         with open(STATION_CACHE_FILE, "w", encoding="utf-8") as fh:
             json.dump({"lat": float(lat), "lon": float(lon), "station": str(station)}, fh)
     except OSError as e:
-        print(f"DEBUG DWD: Station-Cache konnte nicht geschrieben werden: {e}")
+        _debug(f"Station-Cache konnte nicht geschrieben werden: {e}")
 
 
 def _loesche_station_cache():
@@ -190,11 +196,11 @@ def find_nearest_station(lat: float, lon: float, timeout: int = 30, debug: bool 
     candidates.sort(key=lambda c: c[0])
 
     if debug:
-        print(f"DEBUG DWD: Stationskatalog: {len(candidates)} Zeilen geparst, "
+        _debug(f"Stationskatalog: {len(candidates)} Zeilen geparst, "
               f"{skipped_lines} uebersprungen (nicht parsebar).")
-        print("DEBUG DWD: Top-10 naechste Stationen (vor Verfuegbarkeitspruefung):")
+        _debug("Top-10 naechste Stationen (vor Verfuegbarkeitspruefung):")
         for dist, sid, name, slat, slon in candidates[:10]:
-            print(f"    {sid} ({name}): lat={slat}, lon={slon}, Abstand~{dist:.3f}Grad")
+            _debug(f"  {sid} ({name}): lat={slat}, lon={slon}, Abstand~{dist:.3f}Grad")
 
     # WICHTIG: der Katalog enthaelt alle DWD-Stationstypen (auch reine Niederschlags-/
     # Klimastationen), nicht nur die ca. 2800 MOSMIX-Hauptstationen mit eigenem Export.
@@ -213,14 +219,14 @@ def find_nearest_station(lat: float, lon: float, timeout: int = 30, debug: bool 
                 with requests.get(check_url, timeout=10, stream=True) as r:
                     status = r.status_code
             if status == 200:
-                print(f"DEBUG DWD: Gefunden: Station {station_id} ({name}) (lat={s_lat_f}, lon={s_lon_f}, "
+                _debug(f"Gefunden: Station {station_id} ({name}) (lat={s_lat_f}, lon={s_lon_f}, "
                       f"Abstand ~{dist:.2f} Grad, nach {checked} geprueften Kandidaten)")
                 return station_id
             elif debug:
-                print(f"    uebersprungen: {station_id} ({name}) (HTTP {status}, Abstand ~{dist:.2f} Grad)")
+                _debug(f"  uebersprungen: {station_id} ({name}) (HTTP {status}, Abstand ~{dist:.2f} Grad)")
         except requests.RequestException as e:
             if debug:
-                print(f"    uebersprungen: {station_id} ({name}) (Fehler: {e})")
+                _debug(f"  uebersprungen: {station_id} ({name}) (Fehler: {e})")
             continue
 
     raise RuntimeError(f"Keine erreichbare MOSMIX_L-Station unter den {max_candidates} naechsten "
@@ -232,6 +238,7 @@ def fetch_mosmix_l(station: str, timeout: int = 30) -> pd.DataFrame:
     """Laedt die MOSMIX_L KMZ-Datei einer Station und liefert ein DataFrame
     mit Zeitindex (UTC) und den Spalten Rad1h, TTT, FF, Neff."""
     url = DWD_URL_L.format(station=station)
+    _debug(f"Wetter URL: {url}")
     resp = requests.get(url, timeout=timeout)
     resp.raise_for_status()
 
@@ -581,13 +588,13 @@ def loadLatestWeatherData(Quelle, Gewicht):
         station = _lade_station_cache(lat, lon)
         if station:
             station_aus_cache = True
-            print(f"DEBUG DWD: verwende automatisch ermittelte Station {station} (aus Cache)")
+            _debug(f"verwende automatisch ermittelte Station {station} (aus Cache)")
         else:
-            print("DEBUG DWD: keine Station konfiguriert, suche naechste verfuegbare Station...")
+            _debug("keine Station konfiguriert, suche naechste verfuegbare Station...")
             try:
                 station = find_nearest_station(lat, lon)
             except Exception as e:
-                print(f"### ERROR: automatische Stationssuche fehlgeschlagen: {e}")
+                _debug(f"Fehler bei Datenanforderung {Quelle}: automatische Stationssuche fehlgeschlagen: {e}")
                 sys.exit(1)
             _speichere_station_cache(lat, lon, station)
         # find_nearest_station() hat den Namen bereits mit ausgegeben, kein erneuter Katalogabruf noetig
@@ -595,16 +602,16 @@ def loadLatestWeatherData(Quelle, Gewicht):
         station = station_cfg
         station_name = get_station_name(station)
         if station_name:
-            print(f"DEBUG DWD: verwende Station {station} ({station_name})")
+            _debug(f"verwende Station {station} ({station_name})")
         else:
-            print(f"DEBUG DWD: verwende Station {station}")
+            _debug(f"verwende Station {station}")
 
     # MOSMIX-Abruf und Parsing gilt fuer den Standort (lat/lon), unabhaengig von der
     # Anzahl der Strings - wird unten pro String wiederverwendet, nicht erneut geladen
     try:
         df = fetch_mosmix_l(station)
     except Exception as e:
-        print(f"### ERROR: MOSMIX_L Abruf fuer Station {station} fehlgeschlagen: {e}")
+        _debug(f"Fehler bei Datenanforderung {Quelle}: MOSMIX_L Abruf fuer Station {station} fehlgeschlagen: {e}")
         if station_aus_cache:
             # Station evtl. nicht mehr verfuegbar -> beim naechsten Lauf neu suchen
             _loesche_station_cache()
@@ -616,9 +623,9 @@ def loadLatestWeatherData(Quelle, Gewicht):
     elif "cloud_cover" in df.columns and df["cloud_cover"].dropna().any():
         use_cloud_fallback = True
         method_used = "Neff"
-        print(f"DEBUG DWD: Station {station} liefert kein Rad1h, nutze Wolken-Fallback (Neff)")
+        _debug(f"Station {station} liefert kein Rad1h, nutze Wolken-Fallback (Neff)")
     else:
-        print(f"### ERROR: Station {station} liefert weder Rad1h noch Neff - keine Prognose moeglich")
+        _debug(f"Fehler bei Datenanforderung {Quelle}: Station {station} liefert weder Rad1h noch Neff - keine Prognose moeglich")
         sys.exit(1)
 
     # Pro String (dec/az/wp bzw. dec2/az2/wp2 usw.) separat modellieren
@@ -647,7 +654,7 @@ def loadLatestWeatherData(Quelle, Gewicht):
     # WR_Kapazitaet aus charge_priv.ini: wenn vorhanden, Wechselrichter einmal fuer die DC-Summe rechnen
     wr_kapazitaet = _lese_wr_kapazitaet()
     if wr_kapazitaet > 0 and dc_summe is not None:
-        print(f"DEBUG DWD: Wechselrichter-Limit WR_Kapazitaet = {wr_kapazitaet:.0f} W (Summenmodell)")
+        _debug(f"Wechselrichter-Limit WR_Kapazitaet = {wr_kapazitaet:.0f} W (Summenmodell)")
         # pdc0 (DC-Nennleistung) so waehlen, dass die AC-Nennleistung des Wechselrichters
         # (pdc0 * eta_inv_nom, eta_inv_nom=0.96) WR_Kapazitaet entspricht
         pdc0_inv = wr_kapazitaet / 0.96
@@ -678,6 +685,5 @@ if __name__ == '__main__':
         weatherdata.store_forecast_result()
         print(f'{Quelle} OK: Prognosedaten und Ergebnisse ({ForecastCalcMethod}) {now.strftime(format)} gespeichert.\n')
     else:
-        print("Fehler bei Datenanforderung ", Quelle, ":")
-        print(data)
+        _debug("Fehler bei Datenanforderung " + Quelle + ": " + str(data))
         sys.exit(1)

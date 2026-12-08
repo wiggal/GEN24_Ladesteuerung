@@ -28,6 +28,11 @@ except ImportError:
             return datetime.timedelta(hours=1)
 
 
+def debug(text):
+    """Alle Ausgaben mit DEBUG-Prefix (Open-Meteo braucht keinen API-Key, es muss nichts maskiert werden)."""
+    print("DEBUG " + str(text))
+
+
 def compute_mean_field(data, prefix, target_field):
     # Falls das Zielfeld schon existiert, nichts tun
     if target_field in data['hourly']:
@@ -115,17 +120,19 @@ def get_pv_forecast_icon_d2_cloud_layers(quelle, gewicht):
             "timezone": "Europe/Berlin"
         }
 
+        debug("Wetter URL" + str(suffix) + ": " + requests.Request('GET', base_url, params=params).prepare().url)
         try:
             response = requests.get(base_url, params=params, timeout=30)
-            response.raise_for_status()
+            if response.status_code != 200:
+                return "Fehler " + str(response.status_code) + " von Open-Meteo, Response Body: " + response.text[:200]
             data = response.json()
-        except (requests.exceptions.RequestException, ValueError) as e:
-            print(f"Fehler beim Abrufen der Daten von Open-Meteo: {e}")
-            return None
+        except requests.exceptions.RequestException as e:
+            return "Verbindungsfehler zu Open-Meteo: " + str(e)
+        except ValueError:
+            return "Ungültige Antwort von Open-Meteo, Response Body: " + response.text[:200]
 
         if not isinstance(data, dict) or 'hourly' not in data:
-            print(f"### ERROR: Unerwartete Antwort von Open-Meteo (kein 'hourly'): {str(data)[:200]}")
-            return None
+            return "Unerwartete Antwort von Open-Meteo (kein 'hourly'): " + str(data)[:200]
 
         # Mittelwerte berechnen
         data = compute_mean_field(data, 'global_tilted_irradiance_', 'global_tilted_irradiance')
@@ -160,8 +167,7 @@ def get_pv_forecast_icon_d2_cloud_layers(quelle, gewicht):
 
                 pv_forecast_data.append((formatted_timestamp, quelle, estimated_pv_watts, gewicht, ''))
         else:
-            print("Unerwartetes Datenformat von Open-Meteo oder keine 'global_tilted_irradiance' verfügbar.")
-            return None
+            return "Unerwartetes Datenformat von Open-Meteo oder keine 'global_tilted_irradiance' verfügbar."
 
         SQL_watts_dict[string_zaehler] = pv_forecast_data
         string_zaehler += 1
@@ -195,7 +201,7 @@ if __name__ == "__main__":
 
     # Leerzeichen prüfen
     if ' ' in weather_models:
-        print("❌ Der String enthält Leerzeichen.")
+        debug("Der String enthält Leerzeichen.")
     # In Liste umwandeln
     models = weather_models.split(',')
     # Ungültige Modelle filtern
@@ -208,7 +214,7 @@ if __name__ == "__main__":
         gueltig = None
     invalid_models = [m for m in models if m.strip() and (m not in gueltig if gueltig is not None else m not in valid_models)]
     if invalid_models:
-        print("❌ Ungültige Modelle gefunden:", invalid_models)
+        debug("Ungültige Modelle gefunden: " + str(invalid_models))
         sys.exit(1)
 
     try:
@@ -227,6 +233,6 @@ if __name__ == "__main__":
         weatherdata.store_forecast_result()
         print(f'{Quelle} OK: Prognosedaten und Ergebnisse ({ForecastCalcMethod}) {now_local.strftime(format)} gespeichert.\n')
     else:
-        print("Fehler bei Datenanforderung ", Quelle, ":")
+        debug("Fehler bei Datenanforderung " + Quelle + ": " + str(data))
         sys.exit(1)
 

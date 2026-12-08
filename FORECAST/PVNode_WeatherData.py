@@ -13,14 +13,21 @@ import FUNCTIONS.WeatherData
 
 
 def _maskiere(text):
-    """Entfernt den API-Key aus Texten (Fehlermeldungen), damit er nicht im Log landet."""
+    """Entfernt API-Key und Site-ID aus Texten (Fehlermeldungen, Debug), damit sie nicht im Log landen."""
     text = str(text)
-    try:
-        if api_key:
-            text = text.replace(str(api_key), '***')
-    except NameError:
-        pass
+    for geheim in ('api_key', 'site_id'):
+        try:
+            wert = globals()[geheim]
+            if wert:
+                text = text.replace(str(wert), '***')
+        except KeyError:
+            pass
     return text
+
+
+def _debug(text):
+    """DEBUG-Ausgabe, API-Key und Site-ID werden maskiert."""
+    print("DEBUG " + _maskiere(text))
 
 
 def _fetch_pvnode(max_versuche=2, wartezeit=30):
@@ -30,20 +37,21 @@ def _fetch_pvnode(max_versuche=2, wartezeit=30):
     """
     url = "https://api.pvnode.com/v2/forecast/{}".format(site_id)
     headers = {"Authorization": "Bearer " + api_key, "Accept": "application/json"}
+    _debug("Wetter URL: " + url)
     for versuch in range(1, max_versuche + 1):
         try:
             antwort = requests.get(url, headers=headers, timeout=30)
             if antwort.status_code == 200:
                 return antwort.json(), None
             if antwort.status_code == 429 and versuch < max_versuche:
-                print("### WARNUNG 429 von pvnode.com, warte " + str(wartezeit) + "s ...")
+                _debug("WARNUNG 429 von pvnode.com, Response Body: " + antwort.text[:200] + ", warte " + str(wartezeit) + "s ...")
                 time.sleep(wartezeit)
                 continue
-            return None, "Fehler " + str(antwort.status_code) + " von pvnode.com"
+            return None, "Fehler " + str(antwort.status_code) + " von pvnode.com, Response Body: " + antwort.text[:200]
         except requests.exceptions.RequestException as e:
             return None, "Verbindungsfehler zu pvnode.com: " + _maskiere(e)
         except ValueError:
-            return None, "Ungueltige Antwort von pvnode.com"
+            return None, "Ungueltige Antwort von pvnode.com, Response Body: " + antwort.text[:200]
     return None, "Unbekannter Fehler"
 
 
@@ -75,7 +83,7 @@ def loadLatestWeatherData(Quelle, Gewicht):
     try:
         werte = _stundenwerte(json_data['values'])
     except (KeyError, TypeError, ValueError, AttributeError) as e:
-        return None, "Unerwartetes Datenformat von pvnode.com: " + str(e)
+        return None, "Unerwartetes Datenformat von pvnode.com: " + str(e) + ", Daten: " + str(json_data)[:200]
 
     # Vergangene Stunden nicht nachtraeglich ueberschreiben
     ab = now.replace(minute=0, second=0, microsecond=0)
@@ -130,6 +138,5 @@ if __name__ == '__main__':
         weatherdata.store_forecast_result()
         print(f'{Quelle} OK: Prognosedaten und Ergebnisse ({ForecastCalcMethod}) {now.strftime("%H:%M:%S")} gespeichert.\n')
     else:
-        print("Fehler bei Datenanforderung ", Quelle, ":")
-        print(_maskiere(zusatz))
+        _debug("Fehler bei Datenanforderung " + Quelle + ": " + str(zusatz))
         sys.exit(1)

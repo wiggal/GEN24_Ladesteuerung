@@ -23,6 +23,10 @@ def _parse_zeit(text):
             continue
     raise ValueError(text)
 
+def _debug(text):
+    """Alle Ausgaben mit DEBUG-Prefix (api.akkudoktor.net braucht keinen API-Key, es muss nichts maskiert werden)."""
+    print("DEBUG " + str(text))
+
 def loadLatestWeatherData(Quelle, Gewicht):
     # Werte für alle Strings
     anzahl_strings = basics.getVarConf('pv.strings','anzahl','eval')
@@ -57,25 +61,25 @@ def loadLatestWeatherData(Quelle, Gewicht):
         )
         # Hier werden die Prognosen angefordert (evtl auch für zusätzliche Strings
         try:
+            _debug("Wetter URL"+str(suffix)+": "+url)
             apiResponse = requests.get(url, timeout=52.50)
-            print("DEBUG Wetter URL: "+url)
             if apiResponse.status_code == 200:
                 pvdaten = dict(json.loads(apiResponse.text))
             else:
-                print(f"### ERROR {apiResponse.status_code}: Keine forecasts-Daten von api.akkudoktor.net\n### ERROR Response Body: {apiResponse.text}")
+                _debug(f"Fehler {apiResponse.status_code} von api.akkudoktor.net (keine forecasts-Daten), Response Body: {apiResponse.text[:200]}")
                 sys.exit(1)
         except requests.exceptions.Timeout:
-            print("### ERROR:  Timeout von api.akkudoktor.net")
+            _debug("Timeout von api.akkudoktor.net")
             sys.exit(1)
         except requests.exceptions.RequestException as e:
-            print(f"### ERROR:  Verbindungsfehler zu api.akkudoktor.net: {e}")
+            _debug(f"Verbindungsfehler zu api.akkudoktor.net: {e}")
             sys.exit(1)
-        except ValueError:
-            print("### ERROR:  Ungültige Antwort von api.akkudoktor.net")
+        except (ValueError, TypeError):
+            _debug(f"Ungültige Antwort von api.akkudoktor.net, Response Body: {apiResponse.text[:200]}")
             sys.exit(1)
 
         if not isinstance(pvdaten.get('values'), list):
-            print(f"### ERROR:  Unerwartete Antwort von api.akkudoktor.net (kein 'values'): {str(pvdaten)[:200]}")
+            _debug(f"Unerwartete Antwort von api.akkudoktor.net (kein 'values'): {str(pvdaten)[:200]}")
             sys.exit(1)
 
         dict_watts = defaultdict(int)
@@ -83,10 +87,10 @@ def loadLatestWeatherData(Quelle, Gewicht):
             for stunde in stunden:
                 try:
                     valueDate = _parse_zeit(stunde['datetime'])
+                    valuePower = int(stunde['power'])
                 except (ValueError, KeyError, TypeError):
-                    print("### ERROR:  Unerwartetes Zeitformat von api.akkudoktor.net: "+str(stunde)[:200])
+                    _debug("Unerwartetes Datenformat (datetime/power) von api.akkudoktor.net: "+str(stunde)[:200])
                     sys.exit(1)
-                valuePower = int(stunde['power'])
                 if valuePower > 0:
                     dict_watts[valueDate.strftime("%Y-%m-%d %H:%M:%S")] = valuePower
 
@@ -123,6 +127,5 @@ if __name__ == '__main__':
         weatherdata.store_forecast_result()
         print(f'{Quelle} OK: Prognosedaten und Ergebnisse ({ForecastCalcMethod}) {now.strftime(format)} gespeichert.\n')
     else:
-        print("Fehler bei Datenanforderung ", Quelle, ":")
-        print(data)
+        _debug("Fehler bei Datenanforderung " + Quelle + ": " + str(data))
         sys.exit(1)
