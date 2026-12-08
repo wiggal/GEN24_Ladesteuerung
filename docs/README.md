@@ -28,39 +28,23 @@
 - [Grafana](#grafana-beispiele) Beschreibung zu Auswertungen mit Grafana inklusive fertige Dashboards von [@Manniene](https://github.com/Manniene).  
 
 ![new](pics/new.png)  
-Ab Version: **0.44.0**  
+Ab Version: **0.44.1**
+- Neues Prognoseskripte PVNode_WeatherData.py für https://pvnode.com/
+
+Ab Version: **0.44.0**
 - DynamicPriceCheck.py: Nun auch Netzeinspeisung aus Akku möglich.
 - Prognoseberechnung berücksichtigt die Produktion der letzten drei Stunden, und passt die Prognose darauf an. Dadurch werden Situationen, wie z.B. Schnee auf den Modulen, oder örtlicher Nebel besser abgebildet.  
 
-Ab Version: **0.43.7**  
+Ab Version: **0.43.7**
 - 🚘🔒🔋 Wattpilot-Steuerung: Hausakku Entladesperre.
 
-Ab Version: **0.43.3**  
+Ab Version: **0.43.3**
 - 🚘 Wattpilot-Steuerung im NextTrip nun auch nach Strompreis.
 
-Ab Version: **0.43.0**  
+Ab Version: **0.43.0**
 - Ladesteuerung abhängig vom Strompreis, z.B. nur bei negativen Strompreisen laden.  
 - Darstellung der Verbräuche von Wattpilot und Ohmpilot.  
 - Strompreisquelle www.energyforecast.de eingebaut.  
-
-Ab Version: **0.42.8**  
-- Neuer Prognosedienst DWD_mosmix_forecast.py 
-- Im ForecastMgr kann nun eine statistische Auswertung über die Treffsicherheit der Dienste erfolgen.
-
-Ab Version: **0.42.5**  
-- [GEN24 Ladesteuerung – Home Assistant Wrapper](https://wiggal.github.io/GEN24_Ladesteuerung/index.html?page=WIKI/HA_README.md)
-
-Ab Version: **0.42.4**  
-- Grafische CronJob-Verwaltung in der WebUI unter Settings => Scheduler, dadurch einfachere Installation und Pflege der CronJob's. 
-
-Ab Version: **0.42.0**  
-- 🚘 Steuerung des Wattpiloten, nun auch mit NextTrip.  
-
-Ab Version: **0.41.7**  
-- Es ist nun auch eine Reduzierung der Ladeleistung in Abhängigkeit der höchsten Zellspannung möglich.  
-
-Ab Version: **0.41.0**  
-- 🚘 Steuerung des Wattpiloten, über OCPP.  
 
 ![new](pics/new2.png)  
 
@@ -86,6 +70,7 @@ Besonderheiten:
 - Bei api.akkudoktor.net können Abschattungen und weitere Parameter angegeben werden.  
 - Bei open-meteo.com können verschiedene Wetterdienste konfiguriert werden, kein Account nötig.  
 - Bei DWD_mosmix_forecast wird aus den mosmix-Daten des DWD eine Prognose berechnet, kein Account nötig.  
+- Bei pvnode.com ist ein Account notwendig, ein Abruf pro Tag ist kostenlos.  
 
 ### 📉 EnergyController.py
 
@@ -178,13 +163,26 @@ Eine [Beschreibung](../GRAFANA/Grafana_Installation_readme.pdf) und Dashboarddat
 ----------
 
 **News History:**  
+Ab Version: **0.42.8**  
+Neuer Prognosedienst DWD_mosmix_forecast.py 
+Im ForecastMgr kann nun eine statistische Auswertung über die Treffsicherheit der Dienste erfolgen.  
+Ab Version: **0.42.5**  
+[GEN24 Ladesteuerung – Home Assistant Wrapper](https://wiggal.github.io/GEN24_Ladesteuerung/index.html?page=WIKI/HA_README.md)  
+Ab Version: **0.42.4**  
+Grafische CronJob-Verwaltung in der WebUI unter Settings => Scheduler, dadurch einfachere Installation und Pflege der CronJob's.  
+Ab Version: **0.42.0**  
+🚘 Steuerung des Wattpiloten, nun auch mit NextTrip.  
+Ab Version: **0.41.7**  
+Es ist nun auch eine Reduzierung der Ladeleistung in Abhängigkeit der höchsten Zellspannung möglich.  
+Ab Version: **0.41.0**  
+🚘 Steuerung des Wattpiloten, über OCPP.  
 Ab Version: **0.40.2**  
-- 🔄 Updatefunktion im TAB `config`, wenn das Quellverzeichnis ein Git-Repository ist.  
+🔄 Updatefunktion im TAB `config`, wenn das Quellverzeichnis ein Git-Repository ist.  
 Ab Version: **0.40.0**  
-- Programm von GEN24 auf Generic Inverter angepasst, um später auch andere Inverter steuern zu können.  
+Programm von GEN24 auf Generic Inverter angepasst, um später auch andere Inverter steuern zu können.  
 Es ändert sich der Skriptname `http_SymoGen24Controller2.py` in `EnergyController.py`.  
 ⚠️ Die **Cronjobs** und die **default_priv.ini** müssen angepasst werden!!  
-- [WikiExtension_Gen24_Ladesteuerung von @killwack](https://github.com/killwack/WikiExtension_Gen24_Ladesteuerung/wiki)  
+[WikiExtension_Gen24_Ladesteuerung von @killwack](https://github.com/killwack/WikiExtension_Gen24_Ladesteuerung/wiki)  
 Ab Version: **0.38.1**  
 Mit eigenem Skript ADDONS/Fremd_API_priv.py können Produktionswerte von fremden Erzeugern geholt und an die EnergyController24 übergeben werden.  
 Ab Version: **0.38.0**  

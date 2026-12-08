@@ -449,8 +449,8 @@ const sourceColors = {
     'akkudoktor': '#9C27B0', // Lila
     'forecast.solar': '#87CEFA', // Hellblau
     'openmeteo': '#696969', // dunkelgrau
+    'pvnode.com': '#D4A900', // Goldgelb
 };
-
 
 function renderChart(date) {
     const dateData = chartData[date];
