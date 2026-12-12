@@ -360,8 +360,9 @@ class WeatherData:
 
     def apply_tageskorrektur(self, Produktion, Prognose, min_werte=2, max_werte=3,
                              schwelle=5, faktor_min=0.1, neuer_faktor=3.0,
-                             korrektur_unter=0.4, korrektur_bis=0.7,
-                             trend_daempfung=0.5, rueckkehr_stunden=6.0, intensitaet=1.0):
+                             korrektur_unter=0.7, korrektur_bis=1.0,
+                             trend_daempfung=0.5, rueckkehr_stunden=3.0, intensitaet=1.0,
+                             staerke_oben=0.75, min_werte_oben=3):
         """Gleicht die Prognose jeder Stunde mit der davor erzielten Produktion desselben
         Tages ab - fuer ALLE Tage der Prognose (auch vergangene).
 
@@ -374,10 +375,18 @@ class WeatherData:
           aufgefuellt.
         - Faktor = gewichtete Summe(Produktion) / gewichtete Summe(Prognose); die juengste
           Stunde zaehlt am staerksten (neuer_faktor=3.0 -> Gewichte 1, 3, 9).
-        - Korrekturstaerke: Bei Faktor <= korrektur_unter wird voll korrigiert, ab
-          korrektur_bis gar nicht, dazwischen laeuft die Staerke linear von 1 auf 0 aus.
-          So gibt es keinen Sprung, wenn der Faktor um die Schwelle schwankt.
-          korrektur_bis <= korrektur_unter ergibt die harte Schwelle (an/aus).
+        - Korrekturstaerke (in BEIDE Richtungen): Gemessen wird der Abstand zu 1.0 ueber
+          fe = Faktor (Prognose zu hoch) bzw. 1/Faktor (Prognose zu niedrig). Bei
+          fe <= korrektur_unter wird voll korrigiert, ab korrektur_bis gar nicht, dazwischen
+          laeuft die Staerke linear von 1 auf 0 aus. So gibt es keinen Sprung, wenn der
+          Faktor um die Schwelle schwankt. korrektur_bis <= korrektur_unter ergibt die
+          harte Schwelle (an/aus). Standard 0.7 / 1.0: Faktor 0.7 bzw. 1.43 und
+          weiter weg = volle Korrektur.
+        - min_werte_oben (3): Eine Anhebung der Prognose gibt es erst, wenn mindestens
+          so viele gueltige Stunden des Tages selbst vorliegen (Vortag zaehlt nicht mit).
+        - staerke_oben (0.75): Anhebungen der Prognose werden nur zu diesem Anteil
+          angewendet. Die Produktion einer Stunde ueberschaetzt oft den Folgewert
+          (Wolkenluecke, Morgenanstieg); Absenkungen sind verlaesslicher.
         - intensitaet (aus weather.ini [env] Tageskorrektur): 0 = aus, 1 = voll, dazwischen
           wird die errechnete Korrektur nur anteilig angewendet.
 
@@ -437,13 +446,20 @@ class WeatherData:
             summe_prod = sum(g * w for g, (_, w, _) in zip(gewichte, paare))
             summe_prog = sum(g * p for g, (_, _, p) in zip(gewichte, paare))
             faktor = max(faktor_min, summe_prod / summe_prog)
-
-            # Korrekturstaerke: voll unter korrektur_unter, linear auslaufend bis korrektur_bis
-            if faktor >= max(korrektur_bis, korrektur_unter):
+            # Anhebung erst ab min_werte_oben eigenen Stunden des Tages (zu 2 Werten im
+            # Morgenanstieg ist der Faktor zu unsicher); Absenkung schon ab min_werte
+            if faktor > 1.0 and n_heute < min_werte_oben:
                 Korrigiert.append(entry)
                 continue
-            staerke = 1.0 if faktor <= korrektur_unter else \
-                (korrektur_bis - faktor) / (korrektur_bis - korrektur_unter)
+
+            # Korrekturstaerke: voll unter korrektur_unter, linear auslaufend bis korrektur_bis;
+            # symmetrisch fuer Prognose zu hoch (faktor < 1) und zu niedrig (faktor > 1)
+            fe = faktor if faktor <= 1.0 else 1.0 / faktor
+            if fe >= max(korrektur_bis, korrektur_unter):
+                Korrigiert.append(entry)
+                continue
+            staerke = 1.0 if fe <= korrektur_unter else \
+                (korrektur_bis - fe) / (korrektur_bis - korrektur_unter)
 
             # Zeitpunkt, auf den sich das Niveau (gewichteter Faktor) bezieht
             t_ref = t_letzte - timedelta(hours=sum(
@@ -469,6 +485,8 @@ class WeatherData:
             if ref is not None:
                 d = max(0.0, (t - ref).total_seconds() / 3600)
                 f = 1.0 + (f - 1.0) * math.exp(-d / rueckkehr_stunden)
+            if f > 1.0:
+                staerke = staerke * staerke_oben   # Anhebung vorsichtiger als Absenkung
             f = 1.0 + (f - 1.0) * staerke * intensitaet
 
             if print_level >= 3 and zeit == akt_Std:
