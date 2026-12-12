@@ -1,7 +1,7 @@
-**[0.44.1] – 202X-XX-XX**  
-- Tageskorrektur mit neuer Variablen steuerbar.
+**[0.44.1] – 2026-12-12**  
+- Tageskorrektur verbessert und mit neuer Variablen steuerbar.  
   **Änderung in CONFIG/weather.ini**  Variable `Tageskorrektur` eingeführt, in `priv.ini` evtl. nachziehen.  
-- Neuer Wetterdienst `FORECAST/PVNode_WeatherData.py`
+- Neuer Wetterdienst `FORECAST/PVNode_WeatherData.py`  
   **Änderung in CONFIG/weather.ini** Neuen Block `[pvnode.com]` eingefügt, in `priv.ini` evtl. nachziehen, und CronJob aktivieren.
 
 **[0.44.0] – 2026-12-06**  
