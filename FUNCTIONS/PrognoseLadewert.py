@@ -543,6 +543,77 @@ class progladewert:
     
         return PrognoseMorgen, Eigen_Opt_Std, int(Eigen_Opt_Std_neu), Dauer_Nacht_Std, AkkuZielProz, DEBUG_Eig_opt, Backup_Reserve
     
+    def getNotstromreserve(self, Akt_Std, Sonnenuntergang, Sonnenaufgang, Notstromreserve_steuern, BattStatusProz, HYB_BACKUP_RESERVED=None, print_level=0):
+        """
+        Ermittelt die neue Notstromreserve (Entladebegrenzung) inkl. aller Konfig-, Prognose- und Hysterese-Logik.
+        Das Schreiben in den Wechselrichter bleibt im Aufrufer (inverter_interface).
+
+        Rueckgabe: (aktiv, Neu_HYB_BACKUP_RESERVED, HYB_BACKUP_RESERVED, DEBUG_Ausgabe)
+          aktiv == False: Heute keine Notstrompruefung (Steuerung aus oder weder Abend- noch Morgenfenster).
+        """
+        # Notstrompruefung nur abends (Stunde vor Sonnenuntergang, wie bisher)
+        # und morgens in der Stunde 5 Std. vor Sonnenaufgang (nur zum Freigeben der Reserve)
+        Notstrom_Abend = (Akt_Std == Sonnenuntergang-1)
+        Notstrom_Morgen = (Akt_Std == Sonnenaufgang-5)
+        if not (Notstromreserve_steuern >= 1 and (Notstrom_Abend or Notstrom_Morgen)):
+            return False, HYB_BACKUP_RESERVED, HYB_BACKUP_RESERVED, ""
+
+        DEBUG_Ausgabe = "\nDEBUG <<<<<<<< Notstromreserve >>>>>>>>>>>>>"
+
+        Notstrom_Werte_tmp = json.loads(self.basics.getVarConf('Notstrom','Notstrom_Werte','str'))
+        Notstrom_Werte = dict(sorted(Notstrom_Werte_tmp.items(), key=lambda item: int(item[0]), reverse=True))
+        Notstromreserve_Min = self.basics.getVarConf('Notstrom','Notstromreserve_Min','eval')
+        # Notstromreserve_Min kann nicht kleiner 5% sein
+        if Notstromreserve_Min < 5:
+            Notstromreserve_Min = 5
+        # Hysterese in kWh (fester Aufschlag auf die Prognosegrenze der aktuellen Stufe)
+        Notstrom_Hysterese_kWh = 2
+        # Hysterese in % (Notstromreserve_steuern = 2: nur neu schreiben, wenn Akkustand >= 3% ueber/unter der Reserve)
+        Notstrom_Hysterese_Proz = 3
+        Prognose_24H = self.getPrognoseMorgen()[0]/1000
+        if HYB_BACKUP_RESERVED is None:
+            HYB_BACKUP_RESERVED = self.Eigen_Opt_Std_arry['HYB_BACKUP_RESERVED']
+        # Aktuelle EntladeGrenze_Max und ProgGrenzeMorgen aus Notstrom_Werte ermitteln
+        EntladeGrenze_Max = Notstromreserve_Min
+        ProgGrenzeMorgen = 0
+        for Notstrom_item in Notstrom_Werte:
+            Grenze_tmp = int(Notstrom_item)
+            # Hysterese: Die Stufe, in der die Reserve bereits steht, wird um feste 2 kWh grosszuegiger gehalten,
+            # damit kleine Aenderungen der Prognose (Neuanforderung) nicht staendig umschalten
+            if HYB_BACKUP_RESERVED == int(Notstrom_Werte[Notstrom_item]):
+                Grenze_tmp = Grenze_tmp + Notstrom_Hysterese_kWh
+            if Prognose_24H < Grenze_tmp:
+                EntladeGrenze_Max = int(Notstrom_Werte[Notstrom_item])
+                ProgGrenzeMorgen = Grenze_tmp
+        Neu_HYB_BACKUP_RESERVED = Notstromreserve_Min
+        if (Prognose_24H < ProgGrenzeMorgen and Prognose_24H != 0):
+            Neu_HYB_BACKUP_RESERVED = EntladeGrenze_Max
+        # Abends wird die Reserve nie freigegeben (nur nach Prognose einschalten bzw. Stufe aendern).
+        # Die Freigabe (Notstromreserve_Min) erfolgt erst morgens, und nur vor einem Tag mit hoher Prognose.
+        if Notstrom_Abend and Neu_HYB_BACKUP_RESERVED == Notstromreserve_Min:
+            Neu_HYB_BACKUP_RESERVED = HYB_BACKUP_RESERVED
+        if Notstrom_Morgen and Neu_HYB_BACKUP_RESERVED != Notstromreserve_Min:
+            Neu_HYB_BACKUP_RESERVED = HYB_BACKUP_RESERVED
+        # TEST Notstrom ohne Zwangsladung aus dem Netz
+        if Notstrom_Abend and Notstromreserve_steuern > 1 and BattStatusProz < Neu_HYB_BACKUP_RESERVED:
+            print ("Notstrom ohne Zwangsladung aus dem Netz")
+            Neu_HYB_BACKUP_RESERVED = int(BattStatusProz)
+            # aber nicht kleiner Notstromreserve_Min (ist oben bereits auf mindestens 5% begrenzt)
+            if Neu_HYB_BACKUP_RESERVED < Notstromreserve_Min: Neu_HYB_BACKUP_RESERVED = Notstromreserve_Min
+            # Hysterese: Notstromreserve nur neu schreiben, wenn der neue Wert (Akkustand)
+            # mindestens 3% ueber oder unter der aktuell gesetzten Reserve liegt
+            if abs(Neu_HYB_BACKUP_RESERVED - HYB_BACKUP_RESERVED) < Notstrom_Hysterese_Proz:
+                Neu_HYB_BACKUP_RESERVED = HYB_BACKUP_RESERVED
+        if print_level >= 1:
+            print("## NOTSTROMRESERVE ##")
+            print("Prognose nächste 24Std:     ", int(Prognose_24H), "KW")
+            print("ProgGrenze Morgen:   ", ProgGrenzeMorgen, "KW")
+            print("Batteriereserve:     ", HYB_BACKUP_RESERVED, "%")
+            print("Neu_Batteriereserve: ", Neu_HYB_BACKUP_RESERVED, "%")
+            print()
+
+        return True, Neu_HYB_BACKUP_RESERVED, HYB_BACKUP_RESERVED, DEBUG_Ausgabe
+
     def getAkkuschonWert(self, BattStatusProz, BattganzeLadeKapazWatt, alterLadewert, aktuellerLadewert):
         HysteProdFakt = 3
         Ladefaktor = 1

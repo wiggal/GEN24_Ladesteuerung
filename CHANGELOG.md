@@ -1,3 +1,5 @@
+**[0.44.2] – 202X-XX-XX**  
+
 **[0.44.1] – 2026-12-12**  
 - Tageskorrektur verbessert und mit neuer Variablen steuerbar.  
   **Änderung in CONFIG/weather.ini**  Variable `Tageskorrektur` eingeführt, in `priv.ini` evtl. nachziehen.  
