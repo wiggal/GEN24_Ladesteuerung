@@ -15,6 +15,15 @@ if __name__ == '__main__':
         config_v.read('version.ini')
         prg_version = (config_v['Programm']['version'])
 
+        # MQTT (Schalter mqttsteuerung in CONFIG/default.ini): Befehle empfangen, bevor die Steuerdaten aus der DB gelesen werden
+        mqtt = None
+        try:
+            import FUNCTIONS.mqtt
+            mqtt = FUNCTIONS.mqtt.MQTT()
+            mqtt.empfangen()
+        except Exception as e:
+            print("ERROR: MQTT nicht möglich: ", e)
+
         sqlall = FUNCTIONS.SQLall.sqlall()
         ChargeOption = sqlall.getSQLsteuerdaten('ChargeOption')
         basics = FUNCTIONS.functions.basics(charge_options=ChargeOption)
@@ -311,6 +320,23 @@ if __name__ == '__main__':
                             print()
 
 
+                    # Statuswerte für MQTT merken, gesendet wird erst nach dem Schreiben in den WR
+                    mqtt_status = {
+                        'zeit': datetime.strftime(now, format),
+                        'pv_produktion': aktuellePVProduktion,
+                        'einspeisung': aktuelleEinspeisung,
+                        'batterie_power': aktuelleBatteriePower,
+                        'verbrauch_haus': GesamtverbrauchHaus,
+                        'batterie_soc': BattStatusProz,
+                        'batterie_freie_kapazitaet': BattKapaWatt_akt,
+                        'ladewert_alt': alterLadewert,
+                        'ladewert_neu': aktuellerLadewert,
+                        'ladewert_grund': LadewertGrund,
+                        'batt_voll_um': BattVollUm,
+                        'prognose_aktuell': aktuelleVorhersage,
+                        'prognose_tag': TagesPrognoseGesamt,
+                        'grundlast_summe': Grundlast_Summe}
+
                     DEBUG_Ausgabe+="DEBUG\nDEBUG BattVollUm:                 " + str(BattVollUm) + "Uhr"
                     DEBUG_Ausgabe+="\nDEBUG WRSchreibGrenze_nachUnten:  " + str(WRSchreibGrenze_nachUnten) + "W"
                     DEBUG_Ausgabe+="\nDEBUG WRSchreibGrenze_nachOben:   " + str(WRSchreibGrenze_nachOben) + "W"
@@ -568,6 +594,11 @@ if __name__ == '__main__':
                         DEBUG_Ausgabe+="\nDEBUG <<<<<<<< ENDE ENTLADEBEGRENZUNG >>>>>>>>>>>>>"
 
                     ######## Notstromreserve setzen, ENDE
+
+                    # Status per MQTT senden (mqttsteuerung 1 oder 3), ein Fehler stört die Steuerung nicht
+                    # mit_prognose=True sendet Prognose und Planung bei jedem Lauf mit (z.B. wenn die Planung in der Weboberfläche geändert wird)
+                    if mqtt:
+                        mqtt.senden(mqtt_status)
 
                     ### LOGGING, Schreibt mit den übergebenen Daten SQlite-Datei
 

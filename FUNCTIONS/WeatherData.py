@@ -609,6 +609,13 @@ class WeatherData:
         self.storeWeatherData_SQL(DB_data, 'Basis, Prognose, Produktion', -1, loesche_quelle)
         conn.close()
 
+        # Prognose per MQTT senden (Schalter mqttsteuerung in CONFIG/default.ini), ein Fehler stört das Speichern nicht
+        try:
+            import FUNCTIONS.mqtt
+            FUNCTIONS.mqtt.MQTT().prognose_senden()
+        except Exception as e:
+            print("ERROR: MQTT nicht möglich: ", e)
+
         return()
 
     def getSQLcurrentDayProduction(self, database):

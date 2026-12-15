@@ -28,6 +28,9 @@
 - [Grafana](#grafana-beispiele) Beschreibung zu Auswertungen mit Grafana inklusive fertige Dashboards von [@Manniene](https://github.com/Manniene).  
 
 ![new](pics/new.png)  
+Ab Version: **0.44.2**
+- MQTT-Anbindung
+
 Ab Version: **0.44.1**
 - Neues Prognoseskripte PVNode_WeatherData.py für https://pvnode.com/
 
