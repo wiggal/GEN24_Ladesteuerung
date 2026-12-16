@@ -17,6 +17,12 @@
  * Nur Zeitpunkte mit Produktion > MIN_ACTUAL_FOR_STATS (Standard 500 W)
  * fließen in die Auswertung ein.
  *
+ * Die Dienste liefern unterschiedlich lange Daten. Damit z.B. ein neuer Dienst mit nur
+ * Winterdaten (kleine Fehler in Watt) nicht alle anderen verdraengt, wird jeder Fehler
+ * ins Verhaeltnis zum Fehler einer Referenz (Median bzw. Mittelwert aller Rohdienste,
+ * ungewichtet) auf DENSELBEN Zeitpunkten gesetzt ("relativ"). Dienste mit weniger als
+ * MIN_N Werten behalten ihr aktuelles Gewicht.
+ *
  * Wird per AJAX aus weatherDataManager.php aufgerufen (Button "Prognose-
  * genauigkeit anzeigen") und gibt ein HTML-Fragment (Tabelle) zurück,
  * kein vollständiges HTML-Dokument.
@@ -42,6 +48,7 @@ $COMBINED_SOURCE_LABELS = ['Prognose', 'Basis'];  // bereits kombinierte Werte, 
 $METHOD_REFERENCE_LABEL = 'Prognose';             // welches Label zur Methodenerkennung herangezogen wird
 $MIN_ACTUAL_FOR_STATS   = 500;                    // W, nur Zeitpunkte mit Produktion > diesem Wert werden gewertet
 $MAX_RMSE_RATIO         = 2.0;                    // RMSE > bester RMSE * diesem Faktor -> Gewicht 0
+$MIN_N                  = 100;                    // Mindestanzahl Werte fuer einen Gewichtsvorschlag
 $METHOD_EPSILON_REL     = 0.005;                  // relative Toleranz, ab der Mittel/Median nicht unterscheidbar sind
 
 $days = isset($_GET['days']) ? intval($_GET['days']) : 0;
@@ -162,7 +169,7 @@ foreach ($byTime as $zeitpunkt => $werte) {
 // Statistik + Gewichtsvorschlag für eine Menge von Zeitpunkten berechnen
 // $erlaubteZeitpunkte === null bedeutet: alle Zeitpunkte zulassen
 // ---------------------------------------------------------------------
-function berechneStatistik(array $byTime, $erlaubteZeitpunkte, $ACTUAL_SOURCE_LABEL, $COMBINED_SOURCE_LABELS, $MIN_ACTUAL_FOR_STATS, $MAX_RMSE_RATIO, $basisMetrik = 'rmse') {
+function berechneStatistik(array $byTime, $erlaubteZeitpunkte, $ACTUAL_SOURCE_LABEL, $COMBINED_SOURCE_LABELS, $MIN_ACTUAL_FOR_STATS, $MAX_RMSE_RATIO, $basisMetrik = 'rmse', $MIN_N = 100) {
     // $basisMetrik bestimmt, welche Fehlergröße für Ausschluss/Gewichtsvorschlag/Sortierung
     // herangezogen wird: 'rmse' passt zum gewichteten Mittelwert (minimiert den quadratischen
     // Fehler -> inverse-Varianz-Gewichtung), 'mae' passt zum gewichteten Median (minimiert den
@@ -186,6 +193,19 @@ function berechneStatistik(array $byTime, $erlaubteZeitpunkte, $ACTUAL_SOURCE_LA
         if ($minZeit === null || $zeitpunkt < $minZeit) $minZeit = $zeitpunkt;
         if ($maxZeit === null || $zeitpunkt > $maxZeit) $maxZeit = $zeitpunkt;
 
+        // Referenz je Zeitpunkt: ungewichteter Median/Mittelwert aller Rohdienste
+        $paare = [];
+        foreach ($werte as $q => $info) {
+            if ($q !== $ACTUAL_SOURCE_LABEL && !in_array($q, $COMBINED_SOURCE_LABELS)) {
+                $paare[] = [$info['wert'], 1.0];
+            }
+        }
+        if (count($paare) < 2) {
+            continue;
+        }
+        $referenz = $basisMetrik === 'mae' ? weightedMedian($paare) : weightedMean($paare);
+        $refErr = abs($referenz - $actual);
+
         foreach ($werte as $quelle => $info) {
             if ($quelle === $ACTUAL_SOURCE_LABEL) {
                 continue;
@@ -197,7 +217,7 @@ function berechneStatistik(array $byTime, $erlaubteZeitpunkte, $ACTUAL_SOURCE_LA
             if (!isset($stats[$quelle])) {
                 $stats[$quelle] = [
                     'n' => 0, 'sumAbs' => 0.0, 'sumSq' => 0.0, 'sumSigned' => 0.0,
-                    'sumPct' => 0.0, 'nPct' => 0, 'gewicht' => $info['gewicht'],
+                    'sumPct' => 0.0, 'nPct' => 0, 'refAbs' => 0.0, 'refSq' => 0.0, 'gewicht' => $info['gewicht'],
                 ];
             }
             $stats[$quelle]['n']++;
@@ -207,6 +227,8 @@ function berechneStatistik(array $byTime, $erlaubteZeitpunkte, $ACTUAL_SOURCE_LA
             $stats[$quelle]['gewicht'] = $info['gewicht'];
             $stats[$quelle]['sumPct'] += $absErr / $actual;
             $stats[$quelle]['nPct']++;
+            $stats[$quelle]['refAbs'] += $refErr;
+            $stats[$quelle]['refSq'] += $refErr * $refErr;
         }
     }
 
@@ -219,59 +241,48 @@ function berechneStatistik(array $byTime, $erlaubteZeitpunkte, $ACTUAL_SOURCE_LA
         $s['rmse'] = sqrt($s['sumSq'] / $s['n']);
         $s['bias'] = $s['sumSigned'] / $s['n'];
         $s['mape'] = $s['nPct'] > 0 ? ($s['sumPct'] / $s['nPct']) * 100 : null;
+        $refWert = $basisMetrik === 'mae' ? $s['refAbs'] / $s['n'] : sqrt($s['refSq'] / $s['n']);
+        $s['relativ'] = $refWert > 0 ? $s[$basisMetrik] / $refWert : 1.0;
     }
     unset($s);
 
     $rawQuellen = array_values(array_filter(array_keys($stats), function ($q) use ($COMBINED_SOURCE_LABELS) {
         return !in_array($q, $COMBINED_SOURCE_LABELS);
     }));
-    $nRaw = count($rawQuellen);
 
     foreach ($stats as $q => &$s) {
         $s['vorschlag'] = null;
     }
     unset($s);
 
-    if ($nRaw > 0) {
-        $metrikWerte = array_map(function ($q) use ($stats, $basisMetrik) { return $stats[$q][$basisMetrik]; }, $rawQuellen);
-        $minMetrik = min($metrikWerte);
+    // Nur Dienste mit genug Daten bewerten
+    $bewertet = array_values(array_filter($rawQuellen, function ($q) use ($stats, $MIN_N) {
+        return $stats[$q]['n'] >= $MIN_N;
+    }));
+    foreach (array_diff($rawQuellen, $bewertet) as $q) {
+        $stats[$q]['vorschlag'] = (float)$stats[$q]['gewicht'];
+    }
 
-        $infQuellen = [];
-        $schlechteQuellen = [];
+    if (!empty($bewertet)) {
+        $minMetrik = min(array_map(function ($q) use ($stats) { return $stats[$q]['relativ']; }, $bewertet));
+
         $invMetrik = [];
-
-        foreach ($rawQuellen as $q) {
-            $metrik = $stats[$q][$basisMetrik];
-            if ($metrik <= 0) {
-                $infQuellen[] = $q;
-            } elseif ($minMetrik > 0 && $metrik > $minMetrik * $MAX_RMSE_RATIO) {
-                $schlechteQuellen[] = $q;
+        foreach ($bewertet as $q) {
+            $metrik = $stats[$q]['relativ'];
+            if ($minMetrik > 0 && $metrik > $minMetrik * $MAX_RMSE_RATIO) {
                 $stats[$q]['vorschlag'] = 0.0;
             } else {
-                $invMetrik[$q] = 1.0 / $metrik;
+                $invMetrik[$q] = 1.0 / max($metrik, 0.001);
             }
         }
 
-        if (!empty($infQuellen)) {
-            foreach ($rawQuellen as $q) {
-                if (in_array($q, $schlechteQuellen)) {
-                    continue;
-                }
-                $stats[$q]['vorschlag'] = in_array($q, $infQuellen)
-                    ? round($nRaw / count($infQuellen), 3)
-                    : 0.0;
-            }
-        } elseif (!empty($invMetrik)) {
-            $total = array_sum($invMetrik);
-            if ($total > 0) {
-                foreach ($invMetrik as $q => $v) {
-                    $stats[$q]['vorschlag'] = round($v / $total * $nRaw, 3);
-                }
-            }
+        $total = array_sum($invMetrik);
+        foreach ($invMetrik as $q => $v) {
+            $stats[$q]['vorschlag'] = round($v / $total * count($bewertet), 3);
         }
     }
 
-    uasort($stats, function ($a, $b) use ($basisMetrik) { return $a[$basisMetrik] <=> $b[$basisMetrik]; });
+    uasort($stats, function ($a, $b) { return $a['relativ'] <=> $b['relativ']; });
 
     return ['stats' => $stats, 'minZeit' => $minZeit, 'maxZeit' => $maxZeit];
 }
@@ -301,6 +312,7 @@ function renderTabelle($titel, $ergebnis, $COMBINED_SOURCE_LABELS, $MIN_ACTUAL_F
             <th>n</th>
             <th style="<?php echo $maeStyle; ?>" title="Basis für den Gewichtsvorschlag, wenn Methode = Median">MAE (W)</th>
             <th style="<?php echo $rmseStyle; ?>" title="Basis für den Gewichtsvorschlag, wenn Methode = Mittelwert">RMSE (W)</th>
+            <th title="Fehler im Verhältnis zur Referenz auf denselben Zeitpunkten, Basis für den Vorschlag">relativ</th>
             <th>Bias (W)</th>
             <th>MAPE (%)</th>
             <th>Gewicht aktuell</th>
@@ -319,6 +331,7 @@ function renderTabelle($titel, $ergebnis, $COMBINED_SOURCE_LABELS, $MIN_ACTUAL_F
                 <td><?php echo $s['n']; ?></td>
                 <td><?php echo round($s['mae'], 1); ?></td>
                 <td><?php echo round($s['rmse'], 1); ?></td>
+                <td><?php echo number_format($s['relativ'], 2); ?></td>
                 <td><?php echo round($s['bias'], 1); ?></td>
                 <td><?php echo $s['mape'] !== null ? round($s['mape'], 1) : 'n/a'; ?></td>
                 <td><?php echo htmlspecialchars($s['gewicht']); ?></td>
@@ -343,7 +356,7 @@ if ($methodCounts['mittelwert'] > $methodCounts['median']) {
     $basisMetrik = 'rmse'; // Fallback
 }
 
-$ergebnis = berechneStatistik($byTime, null, $ACTUAL_SOURCE_LABEL, $COMBINED_SOURCE_LABELS, $MIN_ACTUAL_FOR_STATS, $MAX_RMSE_RATIO, $basisMetrik);
+$ergebnis = berechneStatistik($byTime, null, $ACTUAL_SOURCE_LABEL, $COMBINED_SOURCE_LABELS, $MIN_ACTUAL_FOR_STATS, $MAX_RMSE_RATIO, $basisMetrik, $MIN_N);
 ?>
 <p style="margin-bottom:4px;">
     Erkannte Berechnungsmethode für "<?php echo htmlspecialchars($METHOD_REFERENCE_LABEL); ?>":
@@ -354,9 +367,10 @@ $ergebnis = berechneStatistik($byTime, null, $ACTUAL_SOURCE_LABEL, $COMBINED_SOU
 
 <p style="font-size: 0.85em; color:#555; margin-top: 15px; max-width: 100%; overflow-wrap: break-word;">
     Nur Zeitpunkte mit Produktion &gt; <?php echo $MIN_ACTUAL_FOR_STATS; ?> W gehen ein.<br>
-    Bei erkanntem <b>Mittelwert</b> basiert der Gewichtsvorschlag auf RMSE (unterstrichene Spalte), bei erkanntem <b>Median</b> auf MAE.<br>
-    Niedrigere RMSE/MAE = treffsicherer &rarr; höheres Gewicht.<br>
+    Der Gewichtsvorschlag basiert auf der Spalte <b>relativ</b>: RMSE (bei erkanntem <b>Mittelwert</b>) bzw. MAE (bei <b>Median</b>)
+    geteilt durch den Fehler der Referenz auf denselben Zeitpunkten. Kleiner = treffsicherer &rarr; höheres Gewicht.<br>
     Negativer Bias = Dienst prognostiziert zu niedrig, positiver = zu hoch.<br>
-    Gewicht wird 0, wenn die Basismetrik (RMSE bzw. MAE) mehr als <?php echo $MAX_RMSE_RATIO; ?>&times; so hoch ist wie die der besten Quelle.<br>
+    Gewicht wird 0, wenn &bdquo;relativ&ldquo; mehr als <?php echo $MAX_RMSE_RATIO; ?>&times; so hoch ist wie beim besten Dienst.<br>
+    Dienste mit weniger als <?php echo $MIN_N; ?> Werten behalten ihr aktuelles Gewicht.<br>
     &bdquo;Prognose&ldquo;/&bdquo;Basis&ldquo; sind Referenzwerte, kein Rohdienst.
 </p>
