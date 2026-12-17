@@ -34,6 +34,7 @@ RUN apk add --no-cache \
         py3-aiohttp \
         py3-websockets \
         py3-requests \
+        py3-paho-mqtt \
         py3-pandas \
         py3-numpy \
  && touch /var/log/cron.log

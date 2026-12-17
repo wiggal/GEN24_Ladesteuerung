@@ -634,7 +634,7 @@ class MQTT:
     def _verbinden(self, client):
         Broker_Address = self._get('Broker_Address')
         if Broker_Address == '':
-            raise ValueError("Broker_Address ist in der mqtt.ini nicht gesetzt")
+            raise ValueError("Broker_Address ist in der mqtt_priv.ini nicht gesetzt")
         if self._offline:
             raise ConnectionError("Broker nicht erreichbar, weitere Versuche in diesem Lauf übersprungen")
         Port = self._int('Broker_Port', 1883)

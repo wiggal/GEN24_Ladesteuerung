@@ -53,6 +53,7 @@ config/gen24_ladesteuerung/     (auf dem HA-Host)
 │   ├── default_priv.ini
 │   ├── dynprice_priv.ini
 │   ├── weather_priv.ini
+│   ├── mqtt_priv.ini
 │   └── winter_priv.ini
 ├── GEN24/.....             ← Prepositorydaten
 ├── Crontab.log
