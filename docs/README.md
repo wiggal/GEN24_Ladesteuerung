@@ -29,7 +29,7 @@
 
 ![new](pics/new.png)  
 Ab Version: **0.44.2**
-- MQTT-Anbindung
+- MQTT-Anbindung (BETA)
 
 Ab Version: **0.44.1**
 - Neues Prognoseskripte PVNode_WeatherData.py für https://pvnode.com/
