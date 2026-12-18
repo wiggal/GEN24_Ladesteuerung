@@ -514,7 +514,8 @@ def Befehle_anwenden(Befehle, heute, Max_kW, nur_Test=False):
     if not Befehle:
         return Rueckmeldungen, 0
     jetzt = time.time()
-    con = sqlite3.connect(SQL_Datei, timeout=15)
+    # bei gesperrter DB höchstens 5 Sekunden warten, der Befehl wird dann im nächsten Lauf übernommen
+    con = sqlite3.connect(SQL_Datei, timeout=5)
     try:
         letzte = letzte_lesen(con)
         neue = {Pfad: Wert for Pfad, Wert in sorted(Befehle.items()) if letzte.get(Pfad) != Wert}
@@ -612,6 +613,12 @@ class MQTT:
         except ValueError:
             return Standard
 
+    def _float(self, Name, Standard):
+        try:
+            return float(self._get(Name, str(Standard)).replace(',', '.'))
+        except ValueError:
+            return Standard
+
     def _client(self):
         # MQTT-Client mit den Daten aus der Config erzeugen (noch nicht verbunden), paho wird erst hier importiert
         import paho.mqtt.client as mqtt
@@ -665,16 +672,24 @@ class MQTT:
             Ende = time.time() + Wartezeit
             for info in infos:
                 info.wait_for_publish(timeout=max(0.1, Ende - time.time()))
-            return sum(1 for info in infos if not info.is_published())
+            nicht_gesendet = sum(1 for info in infos if not info.is_published())
+            if nicht_gesendet == len(infos):
+                # gar nichts bestätigt (z.B. falsche Anmeldedaten): weitere Versuche in diesem Lauf überspringen
+                self._offline = True
+            return nicht_gesendet
         finally:
             # erst trennen, dann den Thread beenden: sonst wartet loop_stop() bis zu 1 Sekunde auf den Netzwerk-Takt
             client.disconnect()
             client.loop_stop()
 
-    def _befehle_holen(self, Wartezeit=3, Ruhezeit=0.3):
+    def _befehle_holen(self, Wartezeit=3, Ruhezeit=None):
         # Befehls-Topics vom Broker lesen, Rückgabe = Dictionary {Pfad nach Topic_Base/set/: Wert}
         # Die retained Nachrichten kommen unmittelbar nach der Bestätigung des Abonnierens. Fertig ist es, sobald
         # abonniert ist und Ruhezeit Sekunden nichts Neues kam, Wartezeit = Obergrenze für das Abonnieren
+        # Ruhezeit: mqtt.ini Empfang_Ruhezeit (Standard 0.6), bei einem Broker, der retained Nachrichten verzögert
+        # ausliefert, höher setzen, sonst bleiben die Befehle unbemerkt
+        if Ruhezeit is None:
+            Ruhezeit = max(0.1, self._float('Empfang_Ruhezeit', 0.6))
         Befehle = {}
         Vorsilbe = self.topic_base + '/set/'
         abonniert = threading.Event()
@@ -701,6 +716,8 @@ class MQTT:
         try:
             Ende = time.monotonic() + Wartezeit
             if not abonniert.wait(timeout=Wartezeit):
+                # weitere Versuche in diesem Lauf überspringen, sonst wartet auch das Senden noch einmal
+                self._offline = True
                 raise TimeoutError("keine Bestätigung vom Broker (Anmeldedaten oder Abonnement prüfen)")
             while time.monotonic() < Ende and time.monotonic() - letzte[0] < Ruhezeit:
                 time.sleep(0.05)

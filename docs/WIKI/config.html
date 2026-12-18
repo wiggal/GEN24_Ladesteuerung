@@ -235,16 +235,21 @@ Fast-forward
 <tr><td class="variablenname">log_level</td>
 <td><input type="text" name="Zeile[29][1]" value="3" readonly></td></tr>
 <tr><td colspan="2"><input type="hidden" name="Zeile[30]" value='' ></td></tr>
-<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[31]" value='[messaging]' >[messaging]</td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[31]" value='[mqtt]' >[mqtt]</td></tr>
+<tr class="comment"><td colspan="2">; MQTT: 0 = aus, 1 = senden, 2 = empfangen, 3 = senden und empfangen<br>; Broker und Topics stehen in CONFIG/mqtt.ini (eigene Werte in mqtt_priv.ini) </td></tr>
+<tr><td class="variablenname">mqttsteuerung</td>
+<td><input type="text" name="Zeile[33][1]" value="0" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[34]" value='' ></td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[35]" value='[messaging]' >[messaging]</td></tr>
 <tr class="comment"><td colspan="2">; Hier können Pushmessages zu den Schreibvorgängen über den Dienst ntfy.sh auf die Handyapp ntfy gesendet werden.<br>; Push_Message_EIN (1=EIN/0=AUS)<br>; Die Adresse des über die App erstellten Themennamen eintragen. </td></tr>
 <tr><td class="variablenname">Push_Message_EIN</td>
-<td><input type="text" name="Zeile[33][1]" value="0" readonly></td></tr>
+<td><input type="text" name="Zeile[37][1]" value="0" readonly></td></tr>
 <tr class="comment"><td colspan="2">; Wenn ERROR_Push_Message_EIN = 1, werden Pushmessages bei Hardwareausfall versendet.<br>; z.B. Smartmeter, Akku oder Wechselrichter ist nicht erreichbar </td></tr>
 <tr><td class="variablenname">ERROR_Push_Message_EIN</td>
-<td><input type="text" name="Zeile[35][1]" value="1" readonly></td></tr>
+<td><input type="text" name="Zeile[39][1]" value="1" readonly></td></tr>
 <tr><td class="variablenname">Push_Message_Url</td>
-<td><input type="text" name="Zeile[36][1]" value="https://ntfy.sh/XXXXXXXXX" readonly></td></tr>
-<tr><td colspan="2"><input type="hidden" name="Zeile[37]" value='' ></td></tr>
+<td><input type="text" name="Zeile[40][1]" value="https://ntfy.sh/XXXXXXXXX" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[41]" value='' ></td></tr>
 </table><div id="Hilfezu/CONFIG/defaultini"></div><br><center><a href="#Hilfezu/CONFIG/weatherini" style="font-size: 2.0rem; text-decoration: none;">▼</a>&nbsp;&nbsp;<button type="submit">Hilfe zu weather.ini</button>&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a></center><br><br><table><tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[0]" value='[Hinweis]' >[Hinweis]</td></tr>
 <tr class="comment"><td colspan="2">; Bitte die original weather.ini nicht ändern, da sie bei Updates überschrieben wird.<br>; Persönliche Anpassungen stattdessen in einer Kopie als weather_priv.ini ablegen. </td></tr>
 <tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[2]" value='[env]' >[env]</td></tr>
@@ -613,7 +618,50 @@ Fast-forward
 <tr><td class="variablenname">MwSt</td>
 <td><input type="text" name="Zeile[51][1]" value="1.19" readonly></td></tr>
 <tr><td colspan="2"><input type="hidden" name="Zeile[52]" value='' ></td></tr>
-</table><div id="Hilfezu/CONFIG/dynpriceini"></div><br><center><a href="#Hilfezu/CONFIG//html/configini" style="font-size: 2.0rem; text-decoration: none;">▼</a>&nbsp;&nbsp;<button type="submit">Hilfe zu html/config.ini</button>&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a></center><br><br><table><tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[0]" value='[General]' >[General]</td></tr>
+</table><div id="Hilfezu/CONFIG/dynpriceini"></div><br><center><a href="#Hilfezu/CONFIG/mqttini" style="font-size: 2.0rem; text-decoration: none;">▼</a>&nbsp;&nbsp;<button type="submit">Hilfe zu mqtt.ini</button>&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a></center><br><br><table><tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[0]" value='[Hinweis]' >[Hinweis]</td></tr>
+<tr class="comment"><td colspan="2">; Bitte die original mqtt.ini nicht ändern, da sie bei Updates überschrieben wird.<br>; Persönliche Anpassungen stattdessen in einer Kopie als mqtt_priv.ini ablegen. </td></tr>
+<tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[2]" value='[mqtt]' >[mqtt]</td></tr>
+<tr class="comment"><td colspan="2">; MQTT ein- und ausschalten: Variable mqttsteuerung in default.ini bzw. default_priv.ini<br>; 0 = aus, 1 = senden, 2 = empfangen, 3 = senden und empfangen<br>; Hier stehen nur Broker und Topics. </td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[4]" value='' ></td></tr>
+<tr class="comment"><td colspan="2">; print_level 0=nur Fehler 1=Ausgabe 2=jede MQTT-Nachricht ausgeben </td></tr>
+<tr><td class="variablenname">mqtt_print_level</td>
+<td><input type="text" name="Zeile[6][1]" value="1" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[7]" value='' ></td></tr>
+<tr class="comment"><td colspan="2">; Adresse und Port des MQTT-Brokers<br>; Im Docker-Container ist localhost der Container selbst, dort die IP/den Namen des Brokers eintragen </td></tr>
+<tr><td class="variablenname">Broker_Address</td>
+<td><input type="text" name="Zeile[9][1]" value="localhost" readonly></td></tr>
+<tr><td class="variablenname">Broker_Port</td>
+<td><input type="text" name="Zeile[10][1]" value="1883" readonly></td></tr>
+<tr class="comment"><td colspan="2">; Benutzer und Passwort des Brokers, leer lassen wenn der Broker keine Anmeldung verlangt </td></tr>
+<tr><td class="variablenname">Broker_User</td>
+<td><input type="text" name="Zeile[12][1]" value="" readonly></td></tr>
+<tr><td class="variablenname">Broker_Password</td>
+<td><input type="text" name="Zeile[13][1]" value="" readonly></td></tr>
+<tr class="comment"><td colspan="2">; Verschlüsselte Verbindung zum Broker 0=nein 1=ja (TLS) </td></tr>
+<tr><td class="variablenname">Broker_TLS</td>
+<td><input type="text" name="Zeile[15][1]" value="0" readonly></td></tr>
+<tr class="comment"><td colspan="2">; Verbindungstimeout in Sekunden: ist der Broker nicht erreichbar, wartet ein Lauf höchstens so lange </td></tr>
+<tr><td class="variablenname">Broker_Timeout</td>
+<td><input type="text" name="Zeile[17][1]" value="2" readonly></td></tr>
+<tr class="comment"><td colspan="2">; Empfang der Befehle: nach so vielen Sekunden ohne neue Nachricht gilt alles als empfangen<br>; Bei einem Broker, der retained Nachrichten verzögert ausliefert, höher setzen (kostet je Lauf diese Wartezeit) </td></tr>
+<tr><td class="variablenname">Empfang_Ruhezeit</td>
+<td><input type="text" name="Zeile[19][1]" value="0.6" readonly></td></tr>
+<tr class="comment"><td colspan="2">; Kennung dieses Programms am Broker, es wird die Prozessnummer angehängt (z.B. gen24-1234) </td></tr>
+<tr><td class="variablenname">Client_ID</td>
+<td><input type="text" name="Zeile[21][1]" value="gen24" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[22]" value='' ></td></tr>
+<tr class="comment"><td colspan="2">; Basis-Topic, darunter werden alle Werte veröffentlicht (ohne führenden Schrägstrich)<br>; Stundenwerte als JSON: Topic_Base/stunden/Tag  (forecast_00h, diff_00h, geplant_00h, laufend_00h ... 23h, in kW)<br>; Tagessummen in kWh: Topic_Base/Serie/Tag/sum/wert   Serie = prognose, planung_einmal, planung_laufend, differenz<br>; Tag = heute, morgen, uebermorgen<br>; Status der Batteriesteuerung (Ladewert, Batterie, Verbrauch ...): Topic_Base/status/&lt;name&gt;<br>; Befehle (Web-Oberfläche über MQTT bedienen): Topic_Base/set/..., Rückmeldung Topic_Base/ack/... </td></tr>
+<tr><td class="variablenname">Topic_Base</td>
+<td><input type="text" name="Zeile[24][1]" value="gen24" readonly></td></tr>
+<tr class="comment"><td colspan="2">; Nachrichten am Broker behalten (retained) 0=nein 1=ja </td></tr>
+<tr><td class="variablenname">Retain</td>
+<td><input type="text" name="Zeile[26][1]" value="1" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[27]" value='' ></td></tr>
+<tr class="comment"><td colspan="2">; Größter erlaubter Wert in kW für geplanten Verbrauch, größere Werte werden abgelehnt </td></tr>
+<tr><td class="variablenname">Geplant_Max_kW</td>
+<td><input type="text" name="Zeile[29][1]" value="20" readonly></td></tr>
+<tr><td colspan="2"><input type="hidden" name="Zeile[30]" value='' ></td></tr>
+</table><div id="Hilfezu/CONFIG/mqttini"></div><br><center><a href="#Hilfezu/CONFIG//html/configini" style="font-size: 2.0rem; text-decoration: none;">▼</a>&nbsp;&nbsp;<button type="submit">Hilfe zu html/config.ini</button>&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a></center><br><br><table><tr><td class="ini_block" colspan="2"><input type="hidden" name="Zeile[0]" value='[General]' >[General]</td></tr>
 <tr class="comment"><td colspan="2">; falls die Pythonskripte nicht ein Verzeichnis tiefer liegen, hier anpassen </td></tr>
 <tr><td class="variablenname">PythonDIR</td>
 <td><input type="text" name="Zeile[2][1]" value=".." readonly></td></tr>
@@ -721,6 +769,6 @@ Fast-forward
 <tr><td class="variablenname">0.sichtbar</td>
 <td><input type="text" name="Zeile[62][1]" value="ein" readonly></td></tr>
 <tr><td colspan="2"><input type="hidden" name="Zeile[63]" value='' ></td></tr>
-</table><div id="Hilfezu/CONFIG//html/configini"></div><br /><br /><hr />Hilfe erzeugt am 08.12.2026 durch make_config_help.php&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a><br />
+</table><div id="Hilfezu/CONFIG//html/configini"></div><br /><br /><hr />Hilfe erzeugt am 18.12.2026 durch make_config_help.php&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a><br />
 </body>
 </html>

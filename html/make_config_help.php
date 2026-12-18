@@ -122,7 +122,7 @@ if (preg_match('/<body[^>]*>(.*)<\/body>/is', $config_head, $match)) {
 
 echo $config_head_bodyContent;
 
-$config_ini_files = ['default.ini', 'weather.ini', 'charge.ini', 'dynprice.ini', '../html/config.ini'];
+$config_ini_files = ['default.ini', 'weather.ini', 'charge.ini', 'dynprice.ini', 'mqtt.ini', '../html/config.ini'];
 
 foreach ($config_ini_files as $file) {
     $filename = $PythonDIR.'/CONFIG/'.$file;
