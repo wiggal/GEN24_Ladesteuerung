@@ -98,14 +98,16 @@ a { color: var(--link); }
 
 <h1>🔗 MQTT für EnergyWIGGAL 🔗</h1>
 
-(Idee und Umsetzung teilweise von <a href="https://github.com/mucsushifish">@mucsushifish</a> danke 👍) Stand: 2026-12-17</div>
+(Idee und Umsetzung teilweise von <a href="https://github.com/mucsushifish">@mucsushifish</a> danke 👍) Stand: 2026-12-18
 <br>
 <br>
 <p>MQTT als fester Bestandteil der Ladesteuerung (<code>FUNCTIONS/mqtt.py</code>). Es werden Status, Prognose und Planung gesendet und Befehle empfangen. <br>Der Aufruf erfolgt aus <code>EnergyController.py</code> und aus <code>WeatherData.py</code>.</p>
 
+<p>Die Ladesteuerung ist dabei nur ein MQTT-Client. Sie braucht einen laufenden MQTT-Broker (z. B. Mosquitto oder den Broker von Home Assistant), der von ihr aus erreichbar ist. Der Client läuft nicht dauerhaft: Er verbindet sich bei jedem Aufruf, erledigt seine Aufgabe und trennt wieder.</p>
+
 <h2>Installation</h2>
 <ol>
-<li>Python-Paket installieren: <code>pip install paho-mqtt</code> (ggf. mit <code>--break-system-packages</code>)</li>
+<li>Python-Paket <code>paho-mqtt</code> installieren: Debian und Raspberry Pi OS <code>apt install python3-paho-mqtt</code>, sonst <code>pip install paho-mqtt</code> (ggf. mit <code>--break-system-packages</code>). Im Docker-Image ist es enthalten (<code>py3-paho-mqtt</code> im Dockerfile).</li>
 <li>Broker-Daten in <code>CONFIG/mqtt.ini</code> eintragen (besser in <code>CONFIG/mqtt_priv.ini</code>, die beim ersten Lauf angelegt wird)</li>
 <li>Schalter <code>mqttsteuerung</code> in <code>CONFIG/default.ini</code> (besser in <code>default_priv.ini</code>) setzen:</li>
 </ol>
@@ -127,12 +129,25 @@ mqttsteuerung = 3</code></pre>
 </table>
 </div>
 
-<p>Ein Fehler bei MQTT (z. B. Broker nicht erreichbar) wird nur im Log gemeldet und stört weder die Batteriesteuerung noch das Speichern der Prognose. Ist der Broker nicht erreichbar, bricht der Verbindungsversuch nach <code>Broker_Timeout</code> Sekunden ab (optional in <code>mqtt.ini</code>, Standard 2). Weitere MQTT-Aufrufe im selben Lauf werden dann ohne Wartezeit übersprungen.</p>
+<p>Ein Fehler bei MQTT (z. B. Broker nicht erreichbar) wird nur im Log gemeldet und stört weder die Batteriesteuerung noch das Speichern der Prognose. Ist der Broker nicht erreichbar, bricht der Verbindungsversuch nach <code>Broker_Timeout</code> Sekunden ab (optional in <code>mqtt.ini</code> bzw. <code>mqtt_priv.ini</code>, Standard 2). Weitere MQTT-Aufrufe im selben Lauf werden dann ohne Wartezeit übersprungen.</p>
 
 <p>Testen im Hauptverzeichnis (der Schalter <code>mqttsteuerung</code> gilt dabei nicht):</p>
 <pre><code>./start_PythonScript.sh FUNCTIONS/mqtt.py test                 (Prognose und Planung ausgeben, nichts senden)
 ./start_PythonScript.sh FUNCTIONS/mqtt.py                      (Prognose und Planung senden)
 ./start_PythonScript.sh FUNCTIONS/mqtt.py empfangen test       (Befehle holen und anzeigen, nichts schreiben)</code></pre>
+
+<h2>Docker</h2>
+
+<p>Im Container ist zusätzlich zu beachten:</p>
+<ol>
+<li><code>mqtt_priv.ini</code> als Volume einbinden, sonst gehen die Broker-Daten beim nächsten neuen Container verloren. Die Datei muss auf dem Host vorher existieren (z. B. <code>CONFIG/mqtt.ini</code> dorthin kopieren und anpassen), sonst legt Docker einen Ordner an. In der <code>docker-compose.yml</code>, zu den anderen <code>*_priv.ini</code>:</li>
+</ol>
+<pre><code>- ./CONFIGS/CONFIG/mqtt_priv.ini:/home/GEN24/CONFIG/mqtt_priv.ini</code></pre>
+<ol start="2">
+<li><code>Broker_Address</code> darf nicht <code>127.0.0.1</code> sein, das ist im Container der Container selbst. Einzutragen ist die IP oder der Hostname des Hosts, bei einem Broker im selben Docker-Netz der Containername. <code>host.docker.internal</code> funktioniert unter Linux nur mit <code>extra_hosts: ["host.docker.internal:host-gateway"]</code> in der <code>docker-compose.yml</code>.</li>
+</ol>
+
+<p>Der Schalter <code>mqttsteuerung</code> steht in der schon eingebundenen <code>default_priv.ini</code>. Der letzte gesehene Wert der Befehle liegt in <code>Prog_Steuerung.sqlite</code>, auch dafür ist kein weiteres Volume nötig.</p>
 
 <h2>Überblick MQTT Topics</h2>
 
@@ -209,7 +224,7 @@ mqttsteuerung = 3</code></pre>
 
 <h2>Set-Befehle und Rückmeldungen</h2>
 
-<p>Befehle werden retained an <code>gen24/set/...</code> gesendet. Zu jedem neuen Befehl meldet <code>FUNCTIONS/mqtt.py</code> unter <code>gen24/ack/&lt;gleicher Pfad&gt;</code> zurück, z. B. <code>gen24/ack/stunden</code> mit <code>ok ...</code> oder <code>fehler ...</code>.</p>
+<p>Befehle werden retained an <code>gen24/set/...</code> gesendet. Retained ist nötig, weil die Ladesteuerung Befehle nicht sofort zugestellt bekommt, sondern erst beim nächsten Lauf vom Broker abholt. Eine nicht retained gesendete Nachricht wäre bis dahin schon verworfen. Zu jedem neuen Befehl meldet <code>FUNCTIONS/mqtt.py</code> unter <code>gen24/ack/&lt;gleicher Pfad&gt;</code> zurück, z. B. <code>gen24/ack/stunden</code> mit <code>ok ...</code> oder <code>fehler ...</code>.</p>
 
 <div class="table-wrap">
 <table>
@@ -239,6 +254,8 @@ mqttsteuerung = 3</code></pre>
 <p>Ein Befehl mit demselben Wert wie zuletzt wird ignoriert, auch wenn er am Broker zwischendurch gelöscht und neu gesendet wurde, denn die Zeile in <code>mqtt_topics</code> bleibt bestehen. Um einen Befehl erneut auszulösen, einen anderen Wert senden oder die Zeile des Topics in <code>mqtt_topics</code> löschen. Werden alle <code>mqtt_topics</code>-Zeilen gelöscht, gelten beim nächsten Lauf alle retained Befehle als neu, dabei beginnt auch der Ablauf der manuellen Steuerung (<code>modus</code>, <code>stunden</code>) von vorn.</p>
 
 <p>Nicht mehr gesendet werden die Einzel-Topics der ersten Version (<code>gen24/&lt;serie&gt;/&lt;tag&gt;/&lt;HH&gt;/wert</code> und <code>gen24/&lt;serie&gt;/&lt;tag&gt;/datum</code>). Am Broker werden sie mit <code>start_PythonScript.sh FUNCTIONS/mqtt.py aufraeumen</code> gelöscht.</p>
+
+<p><code>Client_ID</code> in der <code>mqtt.ini</code> ist nur ein Präfix. Angehängt wird die Prozessnummer (z. B. <code>gen24-1234</code>), damit Controller, Wetterskript und Kommandozeile gleichzeitig laufen können, ohne sich gegenseitig vom Broker zu trennen. Wer Client-IDs am Broker einschränkt, muss das Präfix mit beliebigem Suffix erlauben.</p>
 
 <p>Wer in <code>gen24/set/#</code> schreiben darf, kann die Ladesteuerung abschalten. Zugriffsrechte am Broker sind deshalb sinnvoll.</p>
 
