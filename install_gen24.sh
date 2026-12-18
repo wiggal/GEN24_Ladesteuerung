@@ -82,12 +82,12 @@ detect_distro(){
     PM="apt-get install -y"
     UPDATE="apt-get update -y"
     # DEBIAN-Paketliste
-    packages=(passwd iputils-ping cron file git python3 python3-pip python3-yaml python3-requests python3-pandas python3-numpy python-is-python3 php php-sqlite3 python3-websockets python3-aiohttp)
+    packages=(passwd iputils-ping cron file git python3 python3-pip python3-yaml python3-requests python3-pandas python3-numpy python-is-python3 php php-sqlite3 python3-websockets python3-aiohttp python3-paho-mqtt)
     SYSTEM=DEBIAN
   elif [ -f /etc/alpine-release ]; then
     PM="apk --update add"
     UPDATE=""
-    packages=(shadow iputils-ping file git python3 py-pip py3-yaml py3-requests py3-pandas py3-numpy php php-sqlite3 php-openssl py3-websockets py3-aiohttp)
+    packages=(shadow iputils-ping file git python3 py-pip py3-yaml py3-requests py3-pandas py3-numpy php php-sqlite3 php-openssl py3-websockets py3-aiohttp py3-paho-mqtt)
     SYSTEM=ALPINE
  # elif [ -f /etc/fedora-release ]; then
  #   PM="dnf install -y"
@@ -263,6 +263,7 @@ fi
 cp -n CONFIG/charge.ini CONFIG/charge_priv.ini
 cp -n CONFIG/weather.ini CONFIG/weather_priv.ini
 cp -n CONFIG/dynprice.ini CONFIG/dynprice_priv.ini
+cp -n CONFIG/mqtt.ini CONFIG/mqtt_priv.ini
 
 # Eigentümer $USERNAME setzten
 $SUDO_IST chown -R $USERNAME:$USERNAME $REPO_DIR
