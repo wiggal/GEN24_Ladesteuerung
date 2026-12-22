@@ -576,15 +576,19 @@ class progladewert:
         # Aktuelle EntladeGrenze_Max und ProgGrenzeMorgen aus Notstrom_Werte ermitteln
         EntladeGrenze_Max = Notstromreserve_Min
         ProgGrenzeMorgen = 0
+        ProgGrenze_Info = ""
         for Notstrom_item in Notstrom_Werte:
-            Grenze_tmp = int(Notstrom_item)
+            Grenze_Basis = int(Notstrom_item)
             # Hysterese: Die Stufe, in der die Reserve bereits steht, wird um feste 2 kWh grosszuegiger gehalten,
             # damit kleine Aenderungen der Prognose (Neuanforderung) nicht staendig umschalten
+            Hysterese = 0
             if HYB_BACKUP_RESERVED == int(Notstrom_Werte[Notstrom_item]):
-                Grenze_tmp = Grenze_tmp + Notstrom_Hysterese_kWh
+                Hysterese = Notstrom_Hysterese_kWh
+            Grenze_tmp = Grenze_Basis + Hysterese
             if Prognose_24H < Grenze_tmp:
                 EntladeGrenze_Max = int(Notstrom_Werte[Notstrom_item])
                 ProgGrenzeMorgen = Grenze_tmp
+                ProgGrenze_Info = f"({Grenze_Basis} + {Hysterese} Hysterese)" if Hysterese else ""
         Neu_HYB_BACKUP_RESERVED = Notstromreserve_Min
         if (Prognose_24H < ProgGrenzeMorgen and Prognose_24H != 0):
             Neu_HYB_BACKUP_RESERVED = EntladeGrenze_Max
@@ -595,6 +599,8 @@ class progladewert:
         if Notstrom_Morgen and Neu_HYB_BACKUP_RESERVED != Notstromreserve_Min:
             Neu_HYB_BACKUP_RESERVED = HYB_BACKUP_RESERVED
         # TEST Notstrom ohne Zwangsladung aus dem Netz
+        if Prognose_24H == 0:
+            Neu_HYB_BACKUP_RESERVED = HYB_BACKUP_RESERVED        
         if Notstrom_Abend and Notstromreserve_steuern > 1 and BattStatusProz < Neu_HYB_BACKUP_RESERVED:
             print ("Notstrom ohne Zwangsladung aus dem Netz")
             Neu_HYB_BACKUP_RESERVED = int(BattStatusProz)
@@ -606,8 +612,8 @@ class progladewert:
                 Neu_HYB_BACKUP_RESERVED = HYB_BACKUP_RESERVED
         if print_level >= 1:
             print("## NOTSTROMRESERVE ##")
-            print("Prognose nächste 24Std:     ", int(Prognose_24H), "KW")
-            print("ProgGrenze Morgen:   ", ProgGrenzeMorgen, "KW")
+            print("Prognose nächste 24Std:     ", int(Prognose_24H), "kWh")
+            print("ProgGrenze Morgen:   ", ProgGrenzeMorgen, "kWh", ProgGrenze_Info)
             print("Batteriereserve:     ", HYB_BACKUP_RESERVED, "%")
             print("Neu_Batteriereserve: ", Neu_HYB_BACKUP_RESERVED, "%")
             print()
