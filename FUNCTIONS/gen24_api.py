@@ -136,7 +136,7 @@ class InverterApi:
             API['Ohmpilot']  =  None
 
         try:
-            API['Version'] = API_result['PS2.rev-sw_WIGGAL']
+            API['Version'] = API_result['PS2.rev-sw']
             # Benötigte Werte mit den geholten API-Werten errechnen und API zuweisen
             # Aktuelle Werte für Prognoseberechung
             # Folgende Werte sind nur vorhanden, wenn Akku an/standby
