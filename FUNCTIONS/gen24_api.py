@@ -91,7 +91,8 @@ class InverterApi:
 
     # API-Werte lesen unabhängig von den Node-Nummern
     # Die maximalen Voltwert nur lesen wenn readvolt=1, aktuell in EnergyController.py
-    def get_API(self, readvolt=0):
+    # Bei fehlendem API-Wert: ausführliche Fehlerausgabe inkl. Pushmeldung nur mit show_error=True, sonst Kurzmeldung
+    def get_API(self, readvolt=0, show_error=False):
         # Hier zum Testen, lesen aus readable.json True setzen.  #entWIGGlung
         test_aus_file = False
         if test_aus_file:
@@ -135,7 +136,7 @@ class InverterApi:
             API['Ohmpilot']  =  None
 
         try:
-            API['Version'] = API_result['PS2.rev-sw']
+            API['Version'] = API_result['PS2.rev-sw_WIGGAL']
             # Benötigte Werte mit den geholten API-Werten errechnen und API zuweisen
             # Aktuelle Werte für Prognoseberechung
             # Folgende Werte sind nur vorhanden, wenn Akku an/standby
@@ -173,15 +174,18 @@ class InverterApi:
             API['Netzverbrauch'] =  int(API_result['SMARTMETER_ENERGYACTIVE_CONSUMED_SUM_F64'])
             API['Einspeisung']   =  int(API_result['SMARTMETER_ENERGYACTIVE_PRODUCED_SUM_F64'])
         except Exception as e:
-            print("\nERROR: Ein API-Wert konnte nicht gelesen werden, bitte prüfen!")
-            print("Fehlerursache:", e)
-            print("\nAPI_URL zur Fehlersuche: ", gen24url)
-            print("\nBenötigte Werte:\n", GEN24_API_schluessel)
-            print("\nVorhandene Werte:\n", API_result)
-            # Wenn Pushmeldung aktiviert und Daten geschrieben an Dienst schicken
-            ERROR_Push_Message_EIN = basics.getVarConf('messaging','ERROR_Push_Message_EIN','eval')
-            if (ERROR_Push_Message_EIN == 1):
-                basics.sendPush('Anlage prüfen', 'ERROR: API-Wert fehlt', 'warning')
+            if show_error:
+                print("\nERROR: Ein API-Wert konnte nicht gelesen werden, bitte prüfen!")
+                print("Fehlerursache:", e)
+                print("\nAPI_URL zur Fehlersuche: ", gen24url)
+                print("\nBenötigte Werte:\n", GEN24_API_schluessel)
+                print("\nVorhandene Werte:\n", API_result)
+                # Wenn Pushmeldung aktiviert und Daten geschrieben an Dienst schicken
+                ERROR_Push_Message_EIN = basics.getVarConf('messaging','ERROR_Push_Message_EIN','eval')
+                if (ERROR_Push_Message_EIN == 1):
+                    basics.sendPush('Anlage prüfen', 'ERROR: API-Wert fehlt', 'warning')
+            else:
+                print(f"ABBRUCH: API-Wert {e} vom GEN24 nicht lesbar ({gen24url}). Programm wird beendet.")
             exit(1)
 
         # Zellspannung von BYD oder Reserva lesen

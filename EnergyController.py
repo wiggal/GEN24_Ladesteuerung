@@ -61,7 +61,7 @@ if __name__ == '__main__':
             inverter_api = InverterApi()
             # readvolt=1 damit der max Voltwert bei Akkuschonung=2 vom Akku gelesen wird
             # (hier mit basics, damit auch eine Änderung von Akkuschonung per WebUI berücksichtigt wird)
-            API = inverter_api.get_API(readvolt=1 if basics.getVarConf('Ladeberechnung','Akkuschonung','eval') == 2 else 0)
+            API = inverter_api.get_API(readvolt=1 if basics.getVarConf('Ladeberechnung','Akkuschonung','eval') == 2 else 0, show_error=True)
             DEBUG_interface = False
             if(print_level == 5): DEBUG_interface = True
             #  Klasse FroniusGEN24 initiieren
