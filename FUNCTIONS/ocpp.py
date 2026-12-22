@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 
 from aiohttp import web
+from websockets.exceptions import ConnectionClosed
 
 # ----------------------
 # Konfiguration / Defaults
@@ -229,6 +230,9 @@ class ChargePointHandler:
             await self.websocket.send(json.dumps(payload))
             self.state.append_debug({"sent": payload, "timestamp": now_iso_future()})
             return True
+        except ConnectionClosed as e:
+            cwarn(f"[{self.state.log_cp_id}] Senden nicht möglich, Verbindung bereits geschlossen: {e}")
+            return False
         except Exception:
             cerr_exc(f"Fehler beim Senden an {self.state.cp_id}")
             return False
@@ -267,6 +271,10 @@ class ChargePointHandler:
         try:
             async for raw in self.websocket:
                 await self._handle(raw)
+        except ConnectionClosed as e:
+            # Abbruch ohne sauberes Close (z.B. Keepalive-Ping-Timeout bei WLAN-Aussetzer
+            # oder Neustart der Wallbox): kein Programmfehler, die Wallbox verbindet sich neu.
+            cwarn(f"[{s.log_cp_id}] Verbindung abgebrochen: {e}")
         except Exception:
             cerr_exc(f"WebSocket-Loop für {s.cp_id} beendet mit Fehler")
 
