@@ -576,7 +576,7 @@ class progladewert:
         # Aktuelle EntladeGrenze_Max und ProgGrenzeMorgen aus Notstrom_Werte ermitteln
         EntladeGrenze_Max = Notstromreserve_Min
         ProgGrenzeMorgen = 0
-        ProgGrenze_Info = ""
+        ProgGrenze_Info = "(0+0Hyst)"
         for Notstrom_item in Notstrom_Werte:
             Grenze_Basis = int(Notstrom_item)
             # Hysterese: Die Stufe, in der die Reserve bereits steht, wird um feste 2 kWh grosszuegiger gehalten,
@@ -588,7 +588,7 @@ class progladewert:
             if Prognose_24H < Grenze_tmp:
                 EntladeGrenze_Max = int(Notstrom_Werte[Notstrom_item])
                 ProgGrenzeMorgen = Grenze_tmp
-                ProgGrenze_Info = f"({Grenze_Basis} + {Hysterese} Hysterese)" if Hysterese else ""
+                ProgGrenze_Info = f"({Grenze_Basis}+{Hysterese}Hyst)"
         Neu_HYB_BACKUP_RESERVED = Notstromreserve_Min
         if (Prognose_24H < ProgGrenzeMorgen and Prognose_24H != 0):
             Neu_HYB_BACKUP_RESERVED = EntladeGrenze_Max
@@ -611,11 +611,12 @@ class progladewert:
             if abs(Neu_HYB_BACKUP_RESERVED - HYB_BACKUP_RESERVED) < Notstrom_Hysterese_Proz:
                 Neu_HYB_BACKUP_RESERVED = HYB_BACKUP_RESERVED
         if print_level >= 1:
+            Label = f"ProgGrenze/kWh {ProgGrenze_Info}".strip() + ":"
             print("## NOTSTROMRESERVE ##")
-            print("Prognose nächste 24Std:     ", int(Prognose_24H), "kWh")
-            print("ProgGrenze Morgen:   ", ProgGrenzeMorgen, "kWh", ProgGrenze_Info)
-            print("Batteriereserve:     ", HYB_BACKUP_RESERVED, "%")
-            print("Neu_Batteriereserve: ", Neu_HYB_BACKUP_RESERVED, "%")
+            print(f"Prognose nächste 24Std/kWh:  {int(Prognose_24H)}")
+            print(f"{Label:<29}{ProgGrenzeMorgen}")
+            print(f"Batteriereserve/%:           {HYB_BACKUP_RESERVED}")
+            print(f"Neu_Batteriereserve/%:       {Neu_HYB_BACKUP_RESERVED}")
             print()
 
         return True, Neu_HYB_BACKUP_RESERVED, HYB_BACKUP_RESERVED, DEBUG_Ausgabe

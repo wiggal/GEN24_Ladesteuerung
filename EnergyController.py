@@ -300,12 +300,12 @@ if __name__ == '__main__':
                             print(f"aktuellePrognose:            {aktuelleVorhersage}")
                             print(f"TagesPrognose:               {TagesPrognoseGesamt}")
                             print(f"BattVollUm (Akkuschonung):   {BattVollUm} ({Akkuschonung_Verzogerung})")
-                            print(f"Grundlast_Summe für Tag:     {Grundlast_Summe}")
-                            print(f"aktuellePVProduktion/Watt:   {aktuellePVProduktion}")
-                            print(f"aktuelleEinspeisung/Watt:    {aktuelleEinspeisung}")
-                            print(f"aktuelleBatteriePower/Watt:  {aktuelleBatteriePower}")
-                            print(f"GesamtverbrauchHaus/Watt:    {GesamtverbrauchHaus}")
-                            print(f"aktuelleBattKapazität/Watt:  {BattKapaWatt_akt}")
+                            print(f"Grundlast_Summe Tag/Wh:      {Grundlast_Summe}")
+                            print(f"aktuellePVProduktion/W:      {aktuellePVProduktion}")
+                            print(f"aktuelleEinspeisung/W:       {aktuelleEinspeisung}")
+                            print(f"aktuelleBatteriePower/W:     {aktuelleBatteriePower}")
+                            print(f"GesamtverbrauchHaus/W:       {GesamtverbrauchHaus}")
+                            print(f"aktuelleBattKapazität/Wh:    {BattKapaWatt_akt}")
                             print(f"Batteriestatus (MaxVolt):    {BattStatusProz}%({API['maxvolt']}V)")
                             if (aktuellerLadewert_Prognose != aktuellerLadewert):
                                 print(f"Ladewert nach Prognoseber.:  {aktuellerLadewert_Prognose}")
@@ -540,7 +540,7 @@ if __name__ == '__main__':
                         if (Dauer_Nacht_Std > 0.5 or BattStatusProz < MindBattLad):
                             if print_level >= 1:
                                 print("## Eigenverbrauchs-Optimierung ##")
-                                print("Prognose nächste 24Std: ", Prognose_24H, "KW")
+                                print("Prognose nächste 24Std: ", Prognose_24H, "kWh")
                                 print("Eigenverbrauchs-Opt. ALT: ", Eigen_Opt_Std, "W")
                                 print("Eigenverbrauchs-Opt. NEU: ", Eigen_Opt_Std_neu, "W")
                                 print()
