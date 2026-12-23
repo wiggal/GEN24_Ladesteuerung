@@ -452,7 +452,7 @@ Fast-forward
 <tr class="comment"><td colspan="2">; Größter Batterieladewert, der im WR gesetzt werden soll, aber höchstens der maximale mögliche Ladewert!!! </td></tr>
 <tr><td class="variablenname">MaxLadung</td>
 <td><input type="text" name="Zeile[16][1]" value="3000" readonly></td></tr>
-<tr class="comment"><td colspan="2">; Einspeisegrenze sollte der im GEN24 unter Sicherheits- und Netzanforderungen =&gt; Einspeisebegrenzung entsprechen. </td></tr>
+<tr class="comment"><td colspan="2">; Einspeisegrenze sollte der im GEN24 unter Sicherheits- und Netzanforderungen =&gt; Einspeisebegrenzung entsprechen.<br>; Sie wird zur Berechnung der aufzusparenden Kapazität verwendet, die Energie über der Grenze speichert der GEN24 automatisch in den Akku,<br>; wenn unter Batteriemanagement - Zeitabhängige Steuerung - die Option &quot;Erlaube Ladung bei Leistungsreduzierung&quot; aktiviert ist. </td></tr>
 <tr><td class="variablenname">Einspeisegrenze</td>
 <td><input type="text" name="Zeile[18][1]" value="8000" readonly></td></tr>
 <tr class="comment"><td colspan="2">; AC Kapazität des Wechselrichters um den Überschuss in die Batterie zu laden.<br>; Da der GEN24 die Begrenzung selbständig regelt, wird der Wert nur für die Berechnung verwendet. </td></tr>
@@ -769,6 +769,6 @@ Fast-forward
 <tr><td class="variablenname">0.sichtbar</td>
 <td><input type="text" name="Zeile[62][1]" value="ein" readonly></td></tr>
 <tr><td colspan="2"><input type="hidden" name="Zeile[63]" value='' ></td></tr>
-</table><div id="Hilfezu/CONFIG//html/configini"></div><br /><br /><hr />Hilfe erzeugt am 18.12.2026 durch make_config_help.php&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a><br />
+</table><div id="Hilfezu/CONFIG//html/configini"></div><br /><br /><hr />Hilfe erzeugt am 23.12.2026 durch make_config_help.php&nbsp;&nbsp;<a href="#top" style="font-size: 2.0rem; text-decoration: none;">▲</a><br />
 </body>
 </html>

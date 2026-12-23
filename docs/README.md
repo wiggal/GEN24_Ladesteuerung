@@ -56,7 +56,7 @@ Die Ladung des Hausakkus erfolgt prognosebasiert und kann mit der Variablen „B
 Hier eine schematische Darstellung um die Auswirkung des „BatSparFaktor“ zu verdeutlichen:  
 ![Auswirkung des BatSparFaktor](pics/Ladewertverteilung.png)
 
-## 💾 Installationshinweise: [siehe Wiki](https://wiggal.github.io/GEN24_Ladesteuerung/index.html?page=WIKI/Inst_RaspPi.html).
+## 💾 Installationshinweise:
 
 Die Installation bzw. das Update kann mit dem Sktript install_gen24.sh nach dessen Download automatisch durchgeführt werden. 
 Für eine manuelle Installation, bzw. genauere Installationshinweise siehe [Wiki](https://wiggal.github.io/GEN24_Ladesteuerung/index.html?page=WIKI/Inst_RaspPi.html).   
@@ -82,7 +82,8 @@ Berechnet den aktuell besten Ladewert aufgrund der Prognose in weatherData.sqlit
 Mit dem Parameter "schreiben" aufgerufen (start_PythonScript.sh EnergyController.py **schreiben**) setzt es die `Maximale Ladeleistung` **per HTTP-Request** 
 im Batteriemanagement des Wechselrichters. 
 Die **Einspeisebegrenzung** und die **AC-Kapazität der Wechselrichters** muss hier nicht berücksichtigt werden,
-da dies das Batteriemanagement des GEN24 selber regelt (auch über der definierten `Maximale Ladeleistung`!)
+da dies das Batteriemanagement des GEN24 selber regelt (auch über der definierten `Maximale Ladeleistung`!),
+wenn unter Batteriemanagement - Zeitabhängige Steuerung - die Option "Erlaube Ladung bei Leistungsreduzierung" aktiviert ist.
 
 ### 💲🔌 DynamicPriceCheck.py
 Es werden die günstigsten Stunden zum Laden des Akkus aus dem Netz, bzw. eines Akku Entladestopps ermittelt. 
