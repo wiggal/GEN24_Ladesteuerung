@@ -1,4 +1,5 @@
-**[0.44.3] – 202X-XX-XX**  
+**[0.44.3] – 2026-12-24**  
+- Kleine Fixes und Weihnachtsdeko eingebaut
 
 **[0.44.2] – 2026-12-18**  
 - MQTT-Anbindung (BETA)

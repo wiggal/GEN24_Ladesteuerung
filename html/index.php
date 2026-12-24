@@ -2,6 +2,65 @@
 # config.ini parsen und $TAB_config lesen
 require_once "config_parser.php";
 
+# Weihnachtsanimation: 'ein' oder 'aus'
+$weihnachtsdeko = 'ein';
+
+# ===== Weihnachts- und Neujahrsanimation =====
+# Test außerhalb der Zeiträume: ?schnee=1  ?santa=1  ?neujahr=1
+function weihnachtsAnimation($schalter = 'ein')
+{
+    if ($schalter !== 'ein') {
+        return;
+    }
+
+    $heute = date('md');
+
+    # Neujahr: 31.12. bis 6.1. / Santa: 20.12. bis 30.12. / Schnee: 1.12. bis 6.1.
+    $neujahr = isset($_GET['neujahr']) || $heute === '1231' || $heute <= '0106';
+    $santa   = !$neujahr && (isset($_GET['santa']) || ($heute >= '1220' && $heute <= '1230'));
+    $schnee  = isset($_GET['schnee']) || $heute >= '1201' || $heute <= '0106';
+
+    if (!$schnee && !$santa && !$neujahr) {
+        return;
+    }
+    ?>
+<style>
+.xmas { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+.xmas-flocke {
+  position: absolute; top: -15px; color: #fff; text-shadow: 0 0 2px #1565C0;
+  animation: xmas-schneien linear infinite;
+}
+@keyframes xmas-schneien { to { top: 100%; transform: translateX(20px) rotate(360deg); } }
+.xmas-flug {
+  position: absolute; top: 12px; left: 100%; white-space: nowrap; font-size: 22px;
+  animation: xmas-flug 25s linear 2s infinite;
+}
+/* 40 % der Zeit (10 s) Flug, danach Pause */
+@keyframes xmas-flug {
+  0%        { left: 100%;   transform: translateY(0); }
+  10%, 30%  { transform: translateY(-6px); }
+  20%       { transform: translateY(4px); }
+  40%, 100% { left: -400px; transform: translateY(0); }
+}
+.xmas-gruss   { color: #B71C1C; text-shadow: 0 0 4px #fff; font-weight: bold; }
+.xmas-neujahr { color: #0D47A1; text-shadow: 0 0 4px #fff; font-weight: bold; }
+.overflow-menu { z-index: 2; }  /* Menü bleibt über der Animation */
+@media (max-width: 600px) { .xmas-flug { top: 9px; font-size: 18px; } }
+@media (prefers-reduced-motion: reduce) { .xmas { display: none; } }
+</style>
+<div class="xmas" aria-hidden="true">
+  <?php if ($schnee): for ($i = 0; $i < 25; $i++): ?>
+    <span class="xmas-flocke" style="left:<?= $i * 4 + rand(0, 3) ?>%; font-size:<?= rand(8, 15) ?>px; animation-duration:<?= rand(40, 90) / 10 ?>s; animation-delay:-<?= rand(0, 90) / 10 ?>s;">❄</span>
+  <?php endfor; endif; ?>
+  <?php if ($santa): ?>
+    <div class="xmas-flug">🦌🦌🦌🛷🎅🎄 <span class="xmas-gruss">Merry Christmas</span></div>
+  <?php elseif ($neujahr): ?>
+    <div class="xmas-flug xmas-neujahr">🍀🍾 Happy New Year 🥂🐞</div>
+  <?php endif; ?>
+</div>
+    <?php
+}
+
 $tabs = [];
 
 foreach ($TAB_config as $tab) {
@@ -192,6 +251,7 @@ iframe {
 <body>
 
 <div class="header">
+  <?php weihnachtsAnimation($weihnachtsdeko); ?>
   <div class="nav-container">
     <div class="nav-visible" id="navVisible">
       <?php foreach ($tabs as $key => $file): ?>
