@@ -1,3 +1,6 @@
+**[0.44.4] – 202X-XX-XX**  
+- Wallbox: Nun Akkusperre in Anhängigkeit vom SOC möglich.
+
 **[0.44.3] – 2026-12-24**  
 - Kleine Fixes und Weihnachtsdeko eingebaut
 
