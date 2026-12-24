@@ -17,7 +17,7 @@
 
 <p><h2><span class="c1">TAB --&gt;&gt; Wallbox</span></h2></p>
 
-<p><strong>Stand: 20.04.2026<br></strong></p>
+<p><strong>Stand: 24.12.2026<br></strong></p>
 
 <p>
     Das Tool stellt einen OCPP-Server bereit, zu dem eine Wallbox eine Verbindung als Client herstellt.<br>
@@ -83,12 +83,15 @@ zur Unterscheidung der im WebUI eingestellten aber noch nicht gesicherten Werte.
             </span></li>
         </ul>
     </li>
-    <li><span class="label-inline">Hausakkusperre (DB=aus): aus/ein</span>
+    <li><span class="label-inline">Akkusperre SOC&lt;(%) (DB=aus): Wert oder "aus"</span>
         <ul>
-            <li><span class="label-inline">Ist die Hausakkusperre ein, wird beim Laden des E-Autos in den PV-Modi MAX und NextTrip die Entladung des Hausakkus gesperrt.
-            <br> Eine Aktivierung ist nur in den PV-Modi MAX und NextTrip möglich. 
-            <br> Die Sperre erfolgt durch das automatische setzen von "Feste Entladegrenze" im TAB ENTLadeStrg.
-            </span></li>
+            <li><span class="label-inline">Ist der Haken "aus" nicht gesetzt, wird beim Laden des E-Autos in den PV-Modi MIN+PV, MAX und NextTrip die Entladung des Hausakkus gesperrt, solange dessen SOC unter dem eingestellten Wert liegt.</span></li>
+            <li><span class="label-inline">Bei gesetztem Haken "aus" ist die Sperre abgeschaltet (wie "kein Limit" bei der Ladepreisgrenze).</span></li>
+            <li><span class="label-inline">Bei 100 (Standard) wird unabhängig vom SOC immer gesperrt.</span></li>
+            <li><span class="label-inline">Damit die Sperre an der Grenze nicht ständig umschaltet, wird erst 2 % oberhalb wieder freigegeben (z.B. Wert 40: Sperre unter 40 %, Freigabe ab 42 %).</span></li>
+            <li><span class="label-inline">Die Pfeile im Eingabefeld ändern den Wert in 10er-Schritten, eingetippt werden kann jede ganze Zahl von 0 bis 100.</span></li>
+            <li><span class="label-inline">Ein Entfernen des Hakens ist nur in den PV-Modi MIN+PV, MAX und NextTrip möglich. Bei MIN+PV kann während der Sperre der fehlende Strom für die Mindestladung aus dem Netz kommen.</span></li>
+            <li><span class="label-inline">Die Sperre erfolgt durch das automatische Setzen von "Feste Entladegrenze" im TAB ENTLadeStrg. Sie wird aufgehoben, wenn das Laden endet oder pausiert, die Option oder der PV-Modus geändert wird oder der SOC die Freigabegrenze erreicht. Die Entladegrenze steht danach auf 100 %.</span></li>
         </ul>
     </li>
 </ul>

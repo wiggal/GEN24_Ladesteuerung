@@ -3,6 +3,23 @@
 // Wattpilot OCPP Control – Single File PHP UI (angepasst: Kein Fallback-ID, DB-Werte immer anzeigen)
 // Erweiterung: zusätzliche Wallbox-Parameter (IDs 2-7) editierbar und in DB speicherbar
 // Änderungen: Details-Bereich "Mehr Optionen" behält manuell gesetzten geöffnet/geschlossen-Status in localStorage
+//
+// DB CONFIG/Prog_Steuerung.sqlite, Tabelle steuercodes, Schluessel='wallbox'
+// Spalten: ID | Zeit (= ID) | Res_Feld1 | Res_Feld2 | Options
+//
+// ID  Res_Feld1                      Res_Feld2                        Options
+// 1   PV-Modus (0=Aus, 1=PV,         NextTrip Fenster-Ende            Phasen (0=Auto, 1, 3)
+//     2=MIN+PV, 3=MAX, 4=NextTrip)   (Unix-Zeit, sonst leer)
+// 2   Stromstärke MIN (A)            Stromstärke MAX (A)              -
+// 3   Lademenge (kWh)                Ladepreisgrenze (€, leer=ohne)   -
+// 4   Wallboxaktualisierung (s)      Mindestladezeit (s)              Phasen-Delay (s)
+// 5   Verbleibende Leistung (W)      Ladebegrenzung Hausakku (kW,     Akkusperre unter SOC (%),
+//                                    -0.1 = keine)                    100 = immer
+// 6   Ladezeit von (HH:MM)           Ladezeit bis (HH:MM)             Hausakkusperre (1=ein, 0=aus),
+//                                                                     wirkt bei PV-Modus 2, 3, 4
+// 7   Strompreis fest                Einspeisevergütung               -
+//
+// Zusätzlich je NextTrip-Ladeslot eine Zeile: ID = "HH:MM", Zeit = "HHMM", übrige Felder leer.
 // ================================================
 // Erkennt automatisch die IP des Servers (z.B. 192.168.178.4)
 $server_ip = $_SERVER['HTTP_HOST'];
@@ -234,9 +251,13 @@ $max_leistung_ha = $EV_Reservierung['5']['Res_Feld2'] ?? "-0.1";          // Hö
 $ladezeit_von = $EV_Reservierung['6']['Res_Feld1'] ?? "12:00";
 $ladezeit_bis = $EV_Reservierung['6']['Res_Feld2'] ?? "05:00";
 $hausakku_sperre_db = (int)($EV_Reservierung['6']['Options'] ?? 0);        // Hausakkusperre (0=aus, 1=ein) - ID=6 / Options
-// Nur bei PV-Modus MAX (3) oder NextTrip (4) überhaupt wählbar, sonst immer aus (0)
-$hausakku_sperre_aktiv = in_array((int)$pv_mode, [3, 4], true);
+// Nur bei PV-Modus MIN+PV (2), MAX (3) oder NextTrip (4) überhaupt wählbar, sonst immer aus (0)
+$hausakku_sperre_aktiv = in_array((int)$pv_mode, [2, 3, 4], true);
 $hausakku_sperre = ($hausakku_sperre_aktiv && $hausakku_sperre_db === 1) ? 1 : 0;
+
+// ID=5 / Options: Sperre nur unterhalb dieses Hausakku-SOC in % (100 = immer sperren)
+$hausakku_sperre_soc = $EV_Reservierung['5']['Options'] ?? '';
+$hausakku_sperre_soc = is_numeric($hausakku_sperre_soc) ? max(0, min(100, (int)$hausakku_sperre_soc)) : 100;
 
 // ID=7 (Preise)
 $strompreis_fest = $EV_Reservierung['7']['Res_Feld1'] ?? 0.30;
@@ -409,7 +430,7 @@ p, label {
     margin: 0;
 }
 
-/* Hausakkusperre: nur das Optionsfeld wird ausgegraut, solange es deaktiviert ist (PV-Modus nicht MAX/NextTrip); der Text bleibt normal */
+/* Hausakkusperre: nur das Optionsfeld wird ausgegraut, solange es deaktiviert ist (PV-Modus nicht MIN+PV/MAX/NextTrip); der Text bleibt normal */
 #hausakkuSperreRow.deaktiviert input {
     opacity: 0.4;
     cursor: not-allowed;
@@ -461,7 +482,8 @@ p, label {
       width: 70px;     /* oder auto / oder 100% */
       max-width: 100%;
     }
-    #ladePreisGrenze {
+    #ladePreisGrenze,
+    #hausakkuSperreSoc {
       width: 55px;     /* schmaler, damit "kein Limit" daneben passt */
     }
     .kein-limit-label {
@@ -674,12 +696,16 @@ echo "</div>";
         </div>
 
         <div class="row<?php echo $hausakku_sperre_aktiv ? '' : ' deaktiviert'; ?>" id="hausakkuSperreRow">
-            <span class="label-inline">Hausakkusperre (DB=<?php echo $hausakku_sperre_db === 1 ? 'ein' : 'aus'; ?>):</span>
-            <span class="input-inline">
+            <span class="label-inline">Akkusperre SOC&lt;(%) (DB=<?php echo $hausakku_sperre_db === 1 ? $hausakku_sperre_soc : 'aus'; ?>):</span>
+            <span class="input-inline" style="display:flex; align-items:center; gap:4px;">
+                <input id="hausakkuSperreSoc" type="number" step="10" min="0" max="100"
+                    value="<?php echo $hausakku_sperre_soc; ?>"
+                    <?php echo ($hausakku_sperre === 1) ? '' : 'disabled'; ?>>
                 <label class="kein-limit-label">
-                    <input type="checkbox" id="hausakkuSperre"
-                        <?php echo ($hausakku_sperre === 1) ? 'checked' : ''; ?>
+                    <input type="checkbox" id="hausakkuSperreAus"
+                        <?php echo ($hausakku_sperre === 1) ? '' : 'checked'; ?>
                         <?php echo $hausakku_sperre_aktiv ? '' : 'disabled'; ?>>
+                    aus
                 </label>
             </span>
         </div>
@@ -1013,18 +1039,20 @@ function calculatePower() {
     // Sofort beim Laden der Seite ausführen
     updateNextTripVisibility();
 
-    // Hausakkusperre: nur bei PV-Modus MAX (3) oder NextTrip (4) wählbar, sonst aus (0) + deaktiviert
+    // Hausakkusperre: nur bei PV-Modus MIN+PV (2), MAX (3) oder NextTrip (4) wählbar, sonst Haken "aus" gesetzt + deaktiviert
     function updateHausakkuSperreState() {
         var pm = $('#pvMode').val();
-        var erlaubt = (pm === '3' || pm === '4');
-        var $cb = $('#hausakkuSperre');
+        var erlaubt = (pm === '2' || pm === '3' || pm === '4');
+        var $cb = $('#hausakkuSperreAus');
         if (!erlaubt) {
-            $cb.prop('checked', false);
+            $cb.prop('checked', true);
         }
         $cb.prop('disabled', !erlaubt);
+        $('#hausakkuSperreSoc').prop('disabled', !erlaubt || $cb.is(':checked'));
         $('#hausakkuSperreRow').toggleClass('deaktiviert', !erlaubt);
     }
     updateHausakkuSperreState();
+    $('#hausakkuSperreAus').on('change', updateHausakkuSperreState);
 
     // Bei jeder Änderung des PV-Modus-Dropdowns ausführen
     $('#pvMode').on('change', function() {
@@ -1081,8 +1109,12 @@ function calculatePower() {
     // ID 6: Next Trip Zeiten (aus Grafik)
     var lz_von = $('#ladezeitVon').val();
     var lz_bis = $('#ladezeitBis').val();
-    // ID 6 / Options: Hausakkusperre (1=ein, 0=aus) - nur bei PV-Modus MAX/NextTrip möglich, sonst immer 0
-    var hausakku_sperre = ((pv_mode === '3' || pv_mode === '4') && $('#hausakkuSperre').is(':checked')) ? "1" : "0";
+    // ID 6 / Options: Hausakkusperre (1=ein, 0=aus) - nur bei PV-Modus MIN+PV/MAX/NextTrip möglich, sonst immer 0
+    var hausakku_sperre = ((pv_mode === '2' || pv_mode === '3' || pv_mode === '4') && !$('#hausakkuSperreAus').is(':checked')) ? "1" : "0";
+
+    // ID 5 / Options: SOC-Grenze der Hausakkusperre (leer/ungültig = 100 = immer)
+    var soc_eingabe = parseInt($('#hausakkuSperreSoc').val(), 10);
+    var hausakku_sperre_soc = isNaN(soc_eingabe) ? 100 : Math.max(0, Math.min(100, soc_eingabe));
 
     // ID 7: Preise (aus Grafik)
     var s_preis = $('#strompreisFest').val();
@@ -1122,7 +1154,7 @@ function calculatePower() {
             "",                     // ID 2: unbenutzt
             "",                     // ID 3: unbenutzt
             phase_change_confirm,   // ID 4: Phasen-Delay
-            "",                     // ID 5: unbenutzt
+            hausakku_sperre_soc,    // ID 5: Hausakkusperre unter SOC %
             hausakku_sperre,        // ID 6: Hausakkusperre (0/1)
             ""                      // ID 7: unbenutzt
         ];
@@ -1283,7 +1315,7 @@ setTimeout(pollLoadbar, 5000);
 var ueberwachteFelder = ['#pvMode', '#phases', '#ampMin', '#ampMax', '#autoSyncInterval',
     '#minChargeDur', '#phaseChangeConfirm', '#residualPower', '#defaultTargetKwh',
     '#ladezeitVon', '#ladezeitBis', '#MaxLeistHAkW', '#strompreisFest', '#einspeiseVerg',
-    '#ladePreisGrenze', '#ladePreisGrenzeKeinLimit', '#hausakkuSperre'];
+    '#ladePreisGrenze', '#ladePreisGrenzeKeinLimit', '#hausakkuSperreAus', '#hausakkuSperreSoc'];
 var originalFeldWerte = {};
 
 function feldWert($el) {
