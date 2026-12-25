@@ -1,6 +1,23 @@
 #!/usr/bin/env python3
 """
 FUNCTIONS/ocpp.py — Refactorierte, besser strukturierte Version
+
+DB CONFIG/Prog_Steuerung.sqlite, Tabelle steuercodes, Schluessel='wallbox'
+Spalten: ID | Zeit (= ID) | Res_Feld1 | Res_Feld2 | Options
+
+ID  Res_Feld1                      Res_Feld2                        Options
+1   PV-Modus (0=Aus, 1=PV,         NextTrip Fenster-Ende            Phasen (0=Auto, 1, 3)
+    2=MIN+PV, 3=MAX, 4=NextTrip)   (Unix-Zeit, sonst leer)
+2   Stromstärke MIN (A)            Stromstärke MAX (A)              -
+3   Lademenge (kWh)                Ladepreisgrenze (€, leer=ohne)   -
+4   Wallboxaktualisierung (s)      Mindestladezeit (s)              Phasen-Delay (s)
+5   Verbleibende Leistung (W)      Ladebegrenzung Hausakku (kW,     Akkusperre unter SOC (%),
+                                   -0.1 = keine)                    100 = immer
+6   Ladezeit von (HH:MM)           Ladezeit bis (HH:MM)             Hausakkusperre (1=ein, 0=aus),
+                                                                    wirkt bei PV-Modus 2, 3, 4
+7   Strompreis fest                Einspeisevergütung               -
+
+Zusätzlich je NextTrip-Ladeslot eine Zeile: ID = "HH:MM", Zeit = "HHMM", übrige Felder leer.
 """
 
 from __future__ import annotations
@@ -28,6 +45,8 @@ REFRESH_MAX_AGE_S = 5.0
 # Nach einem Neustart mit wiederhergestellter Hausakkusperre: so lange nicht freigeben, damit sich die
 # Wallbox erst wieder melden und ihren Ladezustand (Charging) senden kann.
 SPERRE_RESTORE_GRACE_S = 120.0
+# Hausakkusperre mit SOC-Grenze: erst ab Grenze + Hysterese wieder freigeben (verhindert Hin- und Herschalten)
+SPERRE_SOC_HYSTERESE = 2.0
 DEFAULT_CONNECTOR_ID = 1
 DEFAULT_IDTAG = "WattpilotUser"
 OCPP_PROTOCOLS = ['ocpp1.6', 'ocpp2.0.1', 'ocpp1.5']
@@ -428,9 +447,11 @@ class OCPPManager:
         self.wb_ladezeit_von: str = "22:00"   # Res_Feld1
         self.wb_ladezeit_bis: str = "06:00"   # Res_Feld2
 
-        # Hausakkusperre (DB ID=6, Options: 1 = ein, 0 = aus). Wirksam nur bei PV-Modus MAX (3)
-        # oder NextTrip (4) UND während das Auto tatsächlich lädt - siehe _sync_hausakku_sperre().
+        # Hausakkusperre (DB ID=6, Options: 1 = ein, 0 = aus). Wirksam nur bei PV-Modus MIN+PV (2),
+        # MAX (3) oder NextTrip (4) UND während das Auto tatsächlich lädt - siehe _sync_hausakku_sperre().
         self.wb_hausakku_sperre: bool = False
+        # DB ID=5, Options: nur unterhalb dieses Hausakku-SOC sperren (100 = immer)
+        self.wb_hausakku_sperre_soc: float = 100.0
         self._ec_lock = asyncio.Lock()  # EnergyController-Läufe nacheinander
         self._hausakku_sperre_aktiv: bool = False  # True, solange wir die Sperre gesetzt haben
         self._sperre_release_nicht_vor: float = 0.0  # time.monotonic()-Grenze nach Wiederherstellung (s. u.)
@@ -662,6 +683,11 @@ class OCPPManager:
                 # Akkuladewert kW)
                 row5 = data.get('5') or data.get(5)
                 if row5:
+                    try:
+                        soc = float(str(row5.get('Options', '')).strip())
+                        self.wb_hausakku_sperre_soc = max(0.0, min(100.0, soc))
+                    except Exception:
+                        self.wb_hausakku_sperre_soc = 100.0
                     try:
                         self.residualPower = float(row5.get('Res_Feld1', self.residualPower))
                     except Exception:
@@ -918,7 +944,8 @@ class OCPPManager:
     def _sync_hausakku_sperre(self):
         """Hausakku-Entladesperre aus dem aktuellen Zustand ableiten (pro Autosync-Zyklus und bei
         Start/Stop einer Transaktion). Sperre gewünscht = Hausakkusperre eingeschaltet (ID=6/Options=1)
-        UND PV-Modus MAX/NextTrip UND ein Auto lädt gerade. Damit reagiert sie auch auf einen
+        UND PV-Modus MIN+PV/MAX/NextTrip UND ein Auto lädt gerade UND der Hausakku-SOC liegt unter der
+        eingestellten Grenze (100 = immer; Freigabe erst ab Grenze + SPERRE_SOC_HYSTERESE). Damit reagiert sie auch auf einen
         PV-Modus-Wechsel oder das Abwählen der Option in der Oberfläche, ohne Neustart.
         - Sperre gewünscht: Res_Feld1 = 0 und ChargeOption 24:01 = ini-Wert (mindestens 1) bis jetzt + 24 h
           (beides wird in jedem Zyklus sichergestellt, siehe _set_entlade_prozent). Ändert sich etwas,
@@ -931,10 +958,15 @@ class OCPPManager:
                 st.status == "Charging" and st.transaction_id
                 for st in self.states.values()
             )
+            grenze = self.wb_hausakku_sperre_soc
+            if self._hausakku_sperre_aktiv:
+                grenze += SPERRE_SOC_HYSTERESE
+            soc_passt = self.wb_hausakku_sperre_soc >= 100 or self.BattStatusProz < grenze
             gewuenscht = bool(
                 laedt
                 and self.wb_hausakku_sperre
-                and float(self.wb_pv_mode) in (3.0, 4.0)
+                and float(self.wb_pv_mode) in (2.0, 3.0, 4.0)
+                and soc_passt
             )
             if gewuenscht:
                 if not self._hausakku_sperre_aktiv:

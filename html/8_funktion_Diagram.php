@@ -606,6 +606,11 @@ echo "    }]
                     };
                     // return value in tooltip
                     const labelName = context.dataset.label;
+                    // Zielsumme an den letzten angezeigten Ziel-Eintrag anhängen,
+                    // auch wenn Einspeisung ausgeblendet oder überall 0 ist
+                    const zielLabels = ['Hausverbrauch', 'InBatterie', 'Einspeisung', 'Netzverbrauch', 'Wallbox', 'Ohmpilot'];
+                    const zielItems = context.chart.tooltip.dataPoints.filter(p => zielLabels.includes(p.dataset.label));
+                    const letztesZiel = zielItems.length ? zielItems[zielItems.length - 1].dataset.label : '';
                     const labelValue = context.parsed.y;
                     let unit = ' ". $EnergieEinheit ."';
                     if ( labelName == 'BattStatus' ) {
@@ -618,7 +623,7 @@ echo "    }]
                     if (labelName == 'BattStatus') {
                     arrayLines = [ line1, line4 ];
                     }
-                    if (labelName == 'Einspeisung') {
+                    if (labelName == letztesZiel) {
                         line3 = 'Ziel: ' + Math.abs(total_Z.toFixed(". $Nachkommastellen ."))  + ' ' + unit;
                         arrayLines = [ line1, line2, line3, line4 ];
                     }
