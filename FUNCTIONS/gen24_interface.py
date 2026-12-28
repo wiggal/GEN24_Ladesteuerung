@@ -1,6 +1,7 @@
 import requests
 import hashlib
 import os
+import weakref
 
 # Neue Klasse für http-request nach Umstellungen im Zugriff seit Firmware 1.38.6-1
 # Firmwareversionen kleiner 1.36.6-1 wurden nicht getestet
@@ -21,6 +22,8 @@ class InverterInterface:
         self.user = user.lower() # user muss klein geschrieben sein
         self.password = password
         self.session = requests.Session()
+        # Session schließen, wenn das Objekt freigegeben wird, spätestens beim Programmende
+        weakref.finalize(self, self.session.close)
         self.realm = None
         self.nonce = None
         self.qop = None
