@@ -23,9 +23,9 @@ const FELDER = [ // Spalte => Open-Meteo-Feld
 date_default_timezone_set('Europe/Berlin');
 $cli = PHP_SAPI === 'cli';
 
-$db = new PDO('sqlite:' . __DIR__ . '/wetterdate_openmeteo.sqlite');
-$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-$db->exec('PRAGMA busy_timeout = 30000');
+$db = new SQLite3(__DIR__ . '/wetterdate_openmeteo.sqlite');
+$db->enableExceptions(true);
+$db->busyTimeout(30000);
 // Spalte roh: der vollständige Datensatz als JSON, damit nichts verloren geht
 $db->exec('CREATE TABLE IF NOT EXISTS messungen (zeit INTEGER PRIMARY KEY, prognose INTEGER, station TEXT, ' . implode(' REAL, ', array_keys(FELDER)) . ' REAL, roh TEXT)');
 // Mittel der Vergleichsjahre je Kalendertag (MM-TT)
@@ -34,16 +34,35 @@ $db->exec('CREATE TABLE IF NOT EXISTS stand (name TEXT PRIMARY KEY, wert INTEGER
 
 $db->exec('CREATE TABLE IF NOT EXISTS cache (name TEXT PRIMARY KEY, bis INTEGER, wert TEXT)');
 
+// Führt ein vorbereitetes Statement mit den Parametern aus (auch mehrfach verwendbar)
+function ausfuehren(SQLite3Stmt $stmt, array $parameter = []): SQLite3Result
+{
+    $stmt->reset();
+    foreach (array_values($parameter) as $i => $wert) $stmt->bindValue($i + 1, $wert); // Typ folgt aus dem PHP-Typ
+    return $stmt->execute();
+}
+
+// Liefert alle Zeilen einer Abfrage als assoziative Arrays
+function alle(SQLite3 $db, string $sql): array
+{
+    $ergebnis = $db->query($sql);
+    $zeilen = [];
+    while ($zeile = $ergebnis->fetchArray(SQLITE3_ASSOC)) $zeilen[] = $zeile;
+    $ergebnis->finalize();
+    return $zeilen;
+}
+
 // Liefert einen berechneten Wert aus dem Cache oder berechnet und speichert ihn
-function cache(PDO $db, string $name, int $bis, callable $berechne)
+function cache(SQLite3 $db, string $name, int $bis, callable $berechne)
 {
     $q = $db->prepare('SELECT wert FROM cache WHERE name = ?');
-    $q->execute([$name]);
-    $wert = $q->fetchColumn();
-    $q->closeCursor();
+    $ergebnis = ausfuehren($q, [$name]);
+    $zeile = $ergebnis->fetchArray(SQLITE3_NUM);
+    $wert = $zeile === false ? false : $zeile[0];
+    $q->close(); // Lesesperre sofort freigeben
     if ($wert !== false) return unserialize($wert, ['allowed_classes' => false]);
     $neu = $berechne();
-    $db->prepare('REPLACE INTO cache VALUES (?, ?, ?)')->execute([$name, $bis, serialize($neu)]);
+    ausfuehren($db->prepare('REPLACE INTO cache VALUES (?, ?, ?)'), [$name, $bis, serialize($neu)]);
     return $neu;
 }
 
@@ -76,10 +95,10 @@ function hole_openmeteo(int $ab): ?array
 }
 
 // Holt die Vergleichsjahre einmalig, speichert aber nur die Mittel je Kalendertag
-function lade_referenz(PDO $db): bool
+function lade_referenz(SQLite3 $db): bool
 {
     $jahre = VERGLEICH_VON * 10000 + VERGLEICH_BIS;
-    if ($db->query("SELECT wert FROM stand WHERE name = 'referenz'")->fetchColumn() == $jahre) return true;
+    if ($db->querySingle("SELECT wert FROM stand WHERE name = 'referenz'") == $jahre) return true;
     set_time_limit(120);
     $daten = hole_json(OM_ARCHIV . http_build_query([
         'latitude' => LAT, 'longitude' => LON, 'start_date' => VERGLEICH_VON . '-01-01', 'end_date' => VERGLEICH_BIS . '-12-31',
@@ -94,31 +113,32 @@ function lade_referenz(PDO $db): bool
             if ($wert !== null) $tage[substr($datum, 5)][$k][] = $wert;
         }
     }
-    $db->beginTransaction();
+    $db->exec('BEGIN');
     $db->exec('DELETE FROM referenz');
     $ein = $db->prepare('INSERT INTO referenz VALUES (?, ?, ?, ?)');
     foreach ($tage as $tag => $werte) {
         $m = array_map(fn($k) => isset($werte[$k]) ? array_sum($werte[$k]) / count($werte[$k]) : null, [0, 1, 2]);
         if ($m[2] !== null) $m[2] /= 3600; // Sekunden in Stunden
-        $ein->execute([$tag, ...$m]);
+        ausfuehren($ein, [$tag, ...$m]);
     }
-    $db->prepare('REPLACE INTO stand VALUES (?, ?)')->execute(['referenz', $jahre]);
-    $db->commit();
+    ausfuehren($db->prepare('REPLACE INTO stand VALUES (?, ?)'), ['referenz', $jahre]);
+    $db->exec('COMMIT');
     return true;
 }
 
 // Vergleichswerte für den Zeitraum von Monat-Tag $a bis einschließlich $b
-function referenz(PDO $db, string $a, string $b, bool $schaltjahr): array
+function referenz(SQLite3 $db, string $a, string $b, bool $schaltjahr): array
 {
     $q = $db->prepare('SELECT AVG(tmittel) tmittel, SUM(regen) regen, SUM(sonne) sonne FROM referenz WHERE tag BETWEEN ? AND ? AND tag <> ?');
-    $q->execute([$a, $b, $schaltjahr ? '' : '02-29']);
-    return array_map(fn($v) => $v === null ? null : (float) $v, $q->fetch(PDO::FETCH_ASSOC));
+    $zeile = ausfuehren($q, [$a, $b, $schaltjahr ? '' : '02-29'])->fetchArray(SQLITE3_ASSOC);
+    $q->close();
+    return array_map(fn($v) => $v === null ? null : (float) $v, $zeile);
 }
 
 // Holt nur, was seit dem letzten gespeicherten Stand fehlt, in Blöcken von höchstens einem Jahr
-function synchronisiere(PDO $db, bool $cli): array
+function synchronisiere(SQLite3 $db, bool $cli): array
 {
-    $stand = $db->query('SELECT name, wert FROM stand')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $stand = array_column(alle($db, 'SELECT name, wert FROM stand'), 'wert', 'name');
     $bisher = (int) ($stand['bisher'] ?? strtotime(START));
     if (time() - ($stand['geprueft'] ?? 0) < 3600) return [true, null, $bisher];
     set_time_limit($cli ? 0 : 120);
@@ -128,28 +148,28 @@ function synchronisiere(PDO $db, bool $cli): array
     do {
         $ab = max(strtotime(START), $bisher - 2 * 86400); // 2 Tage Überlappung für Nachlieferungen
         $block = hole_openmeteo($ab);
-        if ($block === null) return [false, 'Open-Meteo hat keine Daten geliefert.', $bisher];
+        if ($block === null) return [false, 'Open-Meteo hat keine Daten geliefert. ' . strstr(error_get_last()['message'] ?? '', 'Failed'), $bisher];
         [$ende, $zeilen] = $block;
         $letzte = $bisher;
-        $db->beginTransaction();
+        $db->exec('BEGIN');
         $db->exec("DELETE FROM cache WHERE bis >= $ab");
         $db->exec("DELETE FROM messungen WHERE prognose = 1 AND zeit >= $ab AND zeit <= $ende");
         foreach ($zeilen as [$zeit, $prognose, $station, $werte, $roh]) {
             if (!$prognose) $letzte = max($letzte, $zeit);
-            $ein->execute([$zeit, $prognose, $station, ...$werte, $roh]);
+            ausfuehren($ein, [$zeit, $prognose, $station, ...$werte, $roh]);
         }
         $aktuell = $ende >= time() - 3 * 86400;
         $bisher = $aktuell ? $letzte : $ende;
-        $merke->execute(['bisher', $bisher]);
-        if ($aktuell) $merke->execute(['geprueft', time()]);
-        $db->commit();
+        ausfuehren($merke, ['bisher', $bisher]);
+        if ($aktuell) ausfuehren($merke, ['geprueft', time()]);
+        $db->exec('COMMIT');
         if ($cli) echo 'gespeichert bis ' . date('d.m.Y', $bisher) . PHP_EOL;
     } while (!$aktuell && ($cli || time() - $beginn < 20));
     return [$aktuell, null, $bisher];
 }
 
 // Wurde START vorverlegt, den Importstand zurücksetzen, damit die älteren Jahre nachgeladen werden
-if ($db->query('SELECT MIN(zeit) FROM messungen')->fetchColumn() > strtotime(START) + 2 * 86400) $db->exec('DELETE FROM stand');
+if ($db->querySingle('SELECT MIN(zeit) FROM messungen') > strtotime(START) + 2 * 86400) $db->exec('DELETE FROM stand');
 if ($cli) exit((synchronisiere($db, true)[1] ?? 'OK') . PHP_EOL);
 $tabname = $eingebettet ? $activeTab : (is_string($_POST['tab'] ?? null) ? $_POST['tab'] : '');
 $zurueck = $tabname === '' ? basename(__FILE__) : 'index.php?tab=' . rawurlencode($tabname);
@@ -162,9 +182,9 @@ if (isset($_POST['db_loeschen'])) { // alle gespeicherten Wetterdaten verwerfen
         header('Location: ' . $zurueck . ($tabname === '' ? '?' : '&') . 'kennwort=falsch', true, 303);
         exit;
     }
-    $db->beginTransaction();
+    $db->exec('BEGIN');
     foreach (['messungen', 'stand', 'cache', 'referenz'] as $t) $db->exec("DELETE FROM $t");
-    $db->commit();
+    $db->exec('COMMIT');
     $db->exec('VACUUM');
     header('Location: ' . $zurueck, true, 303);
     exit;
@@ -174,7 +194,7 @@ if (isset($_GET['sync'])) { // Abruf im Hintergrund, Antwort als JSON
     header('Content-Type: application/json');
     exit(json_encode(['fertig' => $fertig, 'fehler' => $fehler, 'bisher' => date('d.m.Y', $bisher)]));
 }
-$abrufen = time() - (int) $db->query("SELECT wert FROM stand WHERE name = 'geprueft'")->fetchColumn() >= 3600;
+$abrufen = time() - (int) $db->querySingle("SELECT wert FROM stand WHERE name = 'geprueft'") >= 3600;
 
 $text = fn(string $k) => is_string($_GET[$k] ?? null) ? $_GET[$k] : '';
 $ansicht = in_array($text('ansicht'), ['woche', 'monat', 'jahr', 'vorhersage'], true) ? $text('ansicht') : 'tag';
@@ -225,7 +245,7 @@ $fasse = function (array $r) use ($werte, $richtung): array {
         'wmin' => $f('wind', 'min'), 'wmax' => $f('wind', 'max'), 'richtung' => $richtung($r)];
 };
 $berechne = function () use ($db, $von, $bis, $ansicht, $monate, $fasse, $werte) {
-    $rows = $db->query("SELECT * FROM messungen WHERE zeit >= $von AND zeit < $bis ORDER BY zeit")->fetchAll(PDO::FETCH_ASSOC);
+    $rows = alle($db, "SELECT * FROM messungen WHERE zeit >= $von AND zeit < $bis ORDER BY zeit");
     if ($ansicht === 'jahr') $rows = array_values(array_filter($rows, function ($r) { return !$r['prognose']; }));
     $gesamt = $fasse($rows);
     $punkte = [];
@@ -251,18 +271,18 @@ $basis = $eingebettet ? '?tab=' . rawurlencode($tabname) . '&amp;' : '?';
 $link = fn(string $a, string $t) => $basis . 'ansicht=' . $a . '&amp;tag=' . $t;
 
 // Kennzahlen aus Messwerten (ohne Vorhersage) für die Tage von $a bis vor $b
-function kennzahlen(PDO $db, DateTimeImmutable $a, DateTimeImmutable $b): array
+function kennzahlen(SQLite3 $db, DateTimeImmutable $a, DateTimeImmutable $b): array
 {
     return cache($db, 'k:' . $a->getTimestamp() . ':' . $b->getTimestamp(), $b->getTimestamp(), function () use ($db, $a, $b) {
         return rechne_kennzahlen($db, $a, $b);
     });
 }
-function rechne_kennzahlen(PDO $db, DateTimeImmutable $a, DateTimeImmutable $b): array
+function rechne_kennzahlen(SQLite3 $db, DateTimeImmutable $a, DateTimeImmutable $b): array
 {
     $von = $a->getTimestamp();
     $bis = $b->getTimestamp();
     $t = $regen = $sonne = [];
-    foreach ($db->query("SELECT zeit, luft, regen, sonne FROM messungen WHERE prognose = 0 AND zeit >= $von AND zeit <= $bis ORDER BY zeit") as $r) {
+    foreach (alle($db, "SELECT zeit, luft, regen, sonne FROM messungen WHERE prognose = 0 AND zeit >= $von AND zeit <= $bis ORDER BY zeit") as $r) {
         if ($r['luft'] !== null && $r['zeit'] < $bis) $t[date('Y-m-d', $r['zeit'])][] = (float) $r['luft'];
         // Regen und Sonne gelten für die Stunde davor
         if ($r['zeit'] <= $von) continue;
@@ -611,7 +631,7 @@ async function abrufen() {
   } catch (e) {
     document.getElementById('warten').classList.add('aus');
     document.getElementById('loeschen').disabled = false;
-    meldung.textContent = 'Der Abruf ist fehlgeschlagen. Angezeigt wird der gespeicherte Stand. Lade die Seite neu, um es noch einmal zu versuchen.';
+    meldung.textContent = 'Der Abruf ist fehlgeschlagen (' + e.message + '). Angezeigt wird der gespeicherte Stand. Lade die Seite neu, um es noch einmal zu versuchen.';
   }
 }
 if (document.getElementById('warten')) abrufen();
