@@ -26,14 +26,17 @@ LOG_LEVEL = logging.ERROR
 JOB_TIMEOUT = 300  # 5 Minuten
 
 # ── Logging ───────────────────────────────────────────────────────────────────
+# Nur ins Logfile schreiben. Auf den Bildschirm nur bei manuellem Start im Terminal,
+# sonst verschickt cron bei jeder Ausgabe eine Mail.
+handlers = [logging.FileHandler(LOG_FILE, encoding="utf-8")]
+if sys.stdout.isatty():
+    handlers.append(logging.StreamHandler(sys.stdout))
+
 logging.basicConfig(
     level=LOG_LEVEL,
     format="%(asctime)s [%(levelname)s] %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
-    handlers=[
-        logging.FileHandler(LOG_FILE),
-        logging.StreamHandler(sys.stdout),
-    ],
+    handlers=handlers,
 )
 log = logging.getLogger(__name__)
 
@@ -131,17 +134,25 @@ def run_job(job: dict, conn: sqlite3.Connection):
         result = subprocess.run(
             command,
             shell=True,
+            cwd=BASE_DIR,       # relative Pfade der Jobs gelten ab dem Scheduler-Verzeichnis
             timeout=JOB_TIMEOUT,
             capture_output=True,
             text=True,
         )
         exit_code = result.returncode
-        if result.stdout.strip():
-            log.info(f"STDOUT #{job['ID']}: {result.stdout.strip()}")
-        if result.stderr.strip():
-            log.warning(f"STDERR #{job['ID']}: {result.stderr.strip()}")
-        level = logging.INFO if exit_code == 0 else logging.ERROR
-        log.log(level, f"END    Job #{job['ID']} '{name}' → exit={exit_code}")
+        if exit_code == 0:
+            if result.stdout.strip():
+                log.info(f"STDOUT #{job['ID']}: {result.stdout.strip()}")
+            if result.stderr.strip():
+                log.warning(f"STDERR #{job['ID']}: {result.stderr.strip()}")
+            log.info(f"END    Job #{job['ID']} '{name}' → exit=0")
+        else:
+            # Ausgaben mitloggen (gekürzt), damit die Ursache sichtbar ist
+            log.error(
+                f"END    Job #{job['ID']} '{name}' → exit={exit_code}\n"
+                f"STDERR: {result.stderr.strip()[-2000:]}\n"
+                f"STDOUT: {result.stdout.strip()[-2000:]}"
+            )
 
     except subprocess.TimeoutExpired:
         exit_code = -1
