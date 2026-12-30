@@ -26,9 +26,13 @@
 - MQTT-Schnittstelle für den Datenaustausch mit externer Software und die Fernsteuerung des Programms (ab Version 0.44.2) ([siehe Wiki](https://wiggal.github.io/GEN24_Ladesteuerung/index.html?page=WIKI/MQTT.html)).  
 - [Ladesteuerung des Wattpiloten](#-wallboxsteuerung), für E-Autos 🚘 über OCPP (Nach Überschuß oder Strompreis).
 - [GEN24 Ladesteuerung – Home Assistant Wrapper](https://wiggal.github.io/GEN24_Ladesteuerung/index.html?page=WIKI/HA_README.md)
+- [Wetter](#wetter) Wetterhistorie für die geografischen Koordinaten aus CONFIG/weather.ini.
 - [Grafana](#grafana-beispiele) Beschreibung zu Auswertungen mit Grafana inklusive fertige Dashboards von [@Manniene](https://github.com/Manniene).  
 
 ![new](pics/new.png)  
+Ab Version: **0.44.4**
+- Wetter_TAB zum Anzeigen von historischen, aktuellen und vorhergesagte Wetterdaten. 
+
 Ab Version: **0.44.2**
 - MQTT-Anbindung (BETA)
 
@@ -159,6 +163,10 @@ Programmfunktionen:
 Unter Settings kann das Programm zusätzlich gesteuert werden.  
 
 Weitere Erklärungen stehen in der verlinkten Hilfe oder im [Wiki](https://wiggal.github.io/GEN24_Ladesteuerung/index.html?page=WIKI/Settings.html)    
+
+### Wetter
+![Tabelle zu den Settings](pics/wetter.png)
+Im TAB wird eine Wetterhistorie für die geografischen Koordinaten aus CONFIG/weather.ini angezeigt.
 
 ### Grafana Beispiele  
 ![Beispiele](pics/Grafana.png)
