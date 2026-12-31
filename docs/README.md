@@ -31,7 +31,7 @@
 
 ![new](pics/new.png)  
 Ab Version: **0.44.4**
-- Wetter_TAB zum Anzeigen von historischen, aktuellen und vorhergesagte Wetterdaten. 
+- Wetter_TAB zum Anzeigen von historischen, aktuellen und vorhergesagten Wetterdaten. 
 
 Ab Version: **0.44.2**
 - MQTT-Anbindung (BETA)
