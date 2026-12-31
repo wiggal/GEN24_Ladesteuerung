@@ -15,7 +15,7 @@ function weihnachtsAnimation($schalter = 'ein')
 
     $heute = date('md');
 
-    # Neujahr: 31.12. bis 6.1. / Santa: 20.12. bis 30.12. / Schnee: 1.12. bis 6.1.
+    # Neujahr: 31.12. bis 3.1. / Santa: 21.12. bis 30.12. / Schnee: 21.12. bis 3.1.
     $neujahr = isset($_GET['neujahr']) || $heute === '1231' || $heute <= '0103';
     $santa   = !$neujahr && (isset($_GET['santa']) || ($heute >= '1221' && $heute <= '1230'));
     $schnee  = isset($_GET['schnee']) || $heute >= '1221' || $heute <= '0103';
