@@ -247,10 +247,10 @@ class InverterApi:
                     url = requests.get(symo_url, timeout=2)
                     data_Sy = json.loads(url.text)
                     API_result = self.extract_API_values(data_Sy, SYMO_API_schluessel)
-                    # Benötigte Werte mit den geholten API-Werten API zuweisen
-                    API_Sym['aktuellePVProduktion'] += int(API_result['PowerReal_PAC_Sum'])
-                    API_Sym['AC_Produktion']        += int(API_result['EnergyReal_WAC_Sum_EverSince'])
-                    API_Sym['DC_Produktion']        += int(API_result['EnergyReal_WAC_Sum_EverSince'])
+                    # Benötigte Werte mit den geholten API-Werten API zuweisen (fehlende Werte oder None abgesichert)
+                    API_Sym['aktuellePVProduktion'] += int(API_result.get('PowerReal_PAC_Sum') or 0)
+                    API_Sym['AC_Produktion']        += int(API_result.get('EnergyReal_WAC_Sum_EverSince') or 0)
+                    API_Sym['DC_Produktion']        += int(API_result.get('EnergyReal_WAC_Sum_EverSince') or 0)
                 except Exception as e:
                     print("\nAPI von Symo-WR ", weitereIP, " nicht verfügbar, Ersatz-AC-Wert loggen!")
                     print("Fehlerursache:", e)
