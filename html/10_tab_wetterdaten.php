@@ -224,6 +224,10 @@ $titel = [
 ][$ansicht];
 
 $zahl = fn($v) => $v === null ? '–' : number_format($v, 1, ',', '.');
+// Summe: Messwert, dahinter in Klammer Messung + Vorhersage
+$beide = fn(array $g, string $k, string $einheit = '') => isset($g['e_' . $k])
+    ? $zahl($g['e_' . $k]) . $einheit . ' (' . $zahl($g[$k]) . $einheit . ')'
+    : $zahl($g[$k]) . $einheit;
 $werte = fn(array $r, string $k) => array_map('floatval', array_values(array_filter(array_column($r, $k), fn($v) => $v !== null)));
 // Vorherrschende Windrichtung in Grad, nach Windgeschwindigkeit gewichtet
 $richtung = function (array $r): ?int {
@@ -248,6 +252,12 @@ $berechne = function () use ($db, $von, $bis, $ansicht, $monate, $fasse, $werte)
     $rows = alle($db, "SELECT * FROM messungen WHERE zeit >= $von AND zeit < $bis ORDER BY zeit");
     if ($ansicht === 'jahr') $rows = array_values(array_filter($rows, function ($r) { return !$r['prognose']; }));
     $gesamt = $fasse($rows);
+    // Sind Messung und Vorhersage gemischt, die Summen der Messwerte zusätzlich merken
+    $messung = array_values(array_filter($rows, function ($r) { return !$r['prognose']; }));
+    if ($messung && count($messung) < count($rows)) {
+        $m = $fasse($messung);
+        foreach (['regen', 'sonne'] as $k) $gesamt['e_' . $k] = $m[$k];
+    }
     $punkte = [];
     $tage = [];
     if ($ansicht === 'tag') {
@@ -266,7 +276,7 @@ $berechne = function () use ($db, $von, $bis, $ansicht, $monate, $fasse, $werte)
     return [count($rows) > 0, $gesamt, $punkte, $tage];
 };
 $gespeichert = in_array($ansicht, ['woche', 'monat', 'jahr'], true);
-[$rows, $gesamt, $punkte, $tage] = $gespeichert ? cache($db, "$ansicht:v3:$von", $bis, $berechne) : $berechne();
+[$rows, $gesamt, $punkte, $tage] = $gespeichert ? cache($db, "$ansicht:v4:$von", $bis, $berechne) : $berechne();
 $basis = $eingebettet ? '?tab=' . rawurlencode($tabname) . '&amp;' : '?';
 $link = fn(string $a, string $t) => $basis . 'ansicht=' . $a . '&amp;tag=' . $t;
 
@@ -337,10 +347,10 @@ $zeile = function (string $name, $wert, string $einheit, string $datum = '', ?fl
     $plus = fn($v) => ($v > 0 ? '+' : '') . $zahl($v);
     // Abweichungen fett, blau = gut, rot = schlecht: bei der Temperatur ist Minus gut, sonst Plus
     $klasse = $d === null || round($d, 1) == 0 ? 'abw' : ((round($d, 1) > 0) !== ($einheit === '°C') ? 'abw blau' : 'abw rot');
-    echo '<tr><th>' . $name . '</th><td>' . (is_int($wert) ? $wert : $zahl($wert) . ' ' . $einheit) . '</td><td>'
-        . ($datum ? date('d.m.Y', strtotime($datum)) : '') . '</td><td>'
-        . ($m === null ? '' : $zahl($m) . ' ' . $einheit) . '</td><td class="' . $klasse . '">'
-        . ($d === null ? '' : $plus($d) . ' ' . ($einheit === '°C' ? 'K' : $einheit)) . '</td><td class="' . $klasse . '">'
+    echo '<tr><th>' . $name . '</th><td>' . (is_int($wert) ? $wert : $zahl($wert)) . '</td><td>'
+        . ($datum ? date('d.m.', strtotime($datum)) : '') . '</td><td>'
+        . ($m === null ? '' : $zahl($m)) . '</td><td class="' . $klasse . '">'
+        . ($d === null ? '' : $plus($d)) . '</td><td class="' . $klasse . '">'
         . ($prozent && $d !== null && $m > 0 ? $plus(100 * $d / $m) . ' %' : '') . '</td></tr>';
 };
 ?>
@@ -419,37 +429,46 @@ $zeile = function (string $name, $wert, string $einheit, string $datum = '', ?fl
 </nav><?php endif; ?>
 <h2><?= $titel ?></h2>
 <?php if (!$rows): ?><p>Für diesen Zeitraum ist noch nichts gespeichert.</p><?php else: ?>
-<p>Luft <?= $zahl($gesamt['tmin']) ?> bis <?= $zahl($gesamt['tmax']) ?> °C (Mittel <?= $zahl($gesamt['tmittel']) ?> °C), Niederschlag <?= $zahl($gesamt['regen']) ?> mm, Sonne <?= $zahl($gesamt['sonne']) ?> h, stärkste Böe <?= $zahl($gesamt['boe']) ?> km/h.</p>
+<p>Luft <?= $zahl($gesamt['tmin']) ?> bis <?= $zahl($gesamt['tmax']) ?> °C (Mittel <?= $zahl($gesamt['tmittel']) ?> °C), Niederschlag <?= $beide($gesamt, 'regen', ' mm') ?>, Sonne <?= $beide($gesamt, 'sonne', ' h') ?>, stärkste Böe <?= $zahl($gesamt['boe']) ?> km/h.</p>
 <?php if ($st): ?>
 <section class="tabelle statistik">
 <details>
 <summary><?= $ansicht === 'jahr' ? 'Jahresstatistik' : 'Monatsstatistik' ?></summary>
 <p><?= ORT ?>, <?= $titel ?>. Messwerte für <?= $st['tage'] ?> von <?= $anzahl ?> Tagen<?= $anzahl < $voll ? ', Zeitraum noch nicht vollständig' : '' ?>.</p>
 <table>
-<tr class="kopf"><th>Temperatur</th><td>Wert</td><td>Datum</td><td>Mittel <?= VERGLEICH_VON ?>–<?= VERGLEICH_BIS ?></td><td colspan="2">Abweichung</td></tr>
+<tr class="kopf"><th>Temperatur (°C)</th><td>Wert</td><td>Datum</td><td>Ø <?= substr(VERGLEICH_VON, 2) ?>–<?= substr(VERGLEICH_BIS, 2) ?></td><td colspan="2">Abweichung</td></tr>
 <?php
-$zeile('Mittel', $st['tmittel'], '°C', '', $reihe['tmittel']);
+$zeile('Ø', $st['tmittel'], '°C', '', $reihe['tmittel']);
 $zeile('Maximum', $st['tmax'], '°C', (string) $st['tmaxtag']);
 $zeile('Minimum', $st['tmin'], '°C', (string) $st['tmintag']);
-$zeile('Sommertage (Tmax ≥ 25 °C)', $st['sommer'], '');
-$zeile('Heiße Tage (Tmax ≥ 30 °C)', $st['heiss'], '');
-$zeile('Vegetationstage (Tmittel ≥ 5 °C)', $st['vegetation'], '');
-$zeile('Frosttage (Tmin ≤ 0 °C)', $st['frost'], '');
-$zeile('Eistage (Tmax ≤ 0 °C)', $st['eis'], '');
+$zeile('Sommertage (Tmax ≥ 25)', $st['sommer'], '');
+$zeile('Heiße Tage (Tmax ≥ 30)', $st['heiss'], '');
+$zeile('Vegetationst. (Tmittel ≥ 5)', $st['vegetation'], '');
+$zeile('Frosttage (Tmin ≤ 0)', $st['frost'], '');
+$zeile('Eistage (Tmax ≤ 0)', $st['eis'], '');
 ?>
-<tr class="kopf"><th>Niederschlag</th><td colspan="5"></td></tr>
+<tr class="kopf"><th>Niederschlag (mm)</th><td colspan="5"></td></tr>
 <?php
 $zeile('Summe', $st['regen'], 'mm', '', $reihe['regen'], true);
 $zeile('Größte Tagessumme', $st['rmax'], 'mm', (string) $st['rmaxtag']);
 if ($ansicht === 'monat') $zeile('Summe seit Jahresbeginn', $seit['regen'], 'mm', '', $reihe['seit'], true);
-$zeile('Regentage (≥ 0,1 mm)', $st['regentage'], '');
+$zeile('Regentage (≥ 0,1)', $st['regentage'], '');
 ?>
-<tr class="kopf"><th>Sonnenscheindauer</th><td colspan="5"></td></tr>
+<tr class="kopf"><th>Sonnenscheindauer (h)</th><td colspan="5"></td></tr>
 <?php $zeile('Summe', $st['sonne'], 'h', '', $reihe['sonne'], true); ?>
 </table>
 <p><small>Mittel aus den Jahren <?= VERGLEICH_VON ?> bis <?= VERGLEICH_BIS ?> aus Open-Meteo-Modelldaten, kein amtliches Klimamittel. Extremwerte aus Stundenwerten. Alle Angaben ohne Gewähr.</small></p>
 <button type="button" onclick="print()">Drucken / als PDF speichern</button>
 </details>
+<script>
+// Die Statistik bleibt beim Blättern so auf- oder zugeklappt wie zuletzt
+(statistik => {
+  try { statistik.open = sessionStorage.getItem('wetterStatistik') === 'offen'; } catch {}
+  statistik.addEventListener('toggle', () => {
+    try { sessionStorage.setItem('wetterStatistik', statistik.open ? 'offen' : 'zu'); } catch {}
+  });
+})(document.currentScript.previousElementSibling);
+</script>
 </section>
 <?php endif; ?>
 <div class="raster">
@@ -475,9 +494,9 @@ endif; ?>
 <?php foreach (['tmin', 'tmittel', 'tmax', 'regen', 'sonne', 'boe'] as $k): ?><td><?= $zahl($z[$k]) ?></td><?php endforeach; ?></tr>
 <?php endforeach; ?>
 <tr class="summe"><th>Gesamt</th>
-<?php foreach (['tmin', 'tmittel', 'tmax', 'regen', 'sonne', 'boe'] as $k): ?><td><?= $zahl($gesamt[$k]) ?></td><?php endforeach; ?></tr>
+<?php foreach (['tmin', 'tmittel', 'tmax', 'regen', 'sonne', 'boe'] as $k): ?><td><?= $beide($gesamt, $k) ?></td><?php endforeach; ?></tr>
 </table>
-<p><small>Gesamt: Regen und Sonne als Summe, Temperatur als Minimum, Mittel und Maximum, Böe als Höchstwert.</small></p></div>
+<p><small>Gesamt: Regen und Sonne als Summe (bei Vorhersageanteil: gemessen, in Klammer mit Vorhersage), Temperatur als Minimum, Mittel und Maximum, Böe als Höchstwert.</small></p></div>
 </details></div>
 <?php endif; ?>
 <footer>
@@ -603,18 +622,17 @@ function minmax(titel, min, mittel, max) {
   return [titel, 'Min ' + z(g[min]) + '   Ø ' + z(g[mittel]) + '   Max ' + z(g[max])];
 }
 zeichne('temp', minmax('Temperatur (°C)', 'tmin', 'tmittel', 'tmax'), proTag ? [['Min', 'tmin', '#3b7dc4'], ['Mittel', 'tmittel', '#8a8f95'], ['Max', 'tmax', '#d1603d']] : [['Luft', 'luft', '#d1603d']]);
-// Summe über Messung und Vorhersage; teiler rechnet z. B. Minuten in Stunden um
-function summe(feld, einheit, teiler = 1) {
-  const w = d.map(z => z[feld] ?? z['p_' + feld]).filter(v => v != null);
-  if (!w.length) return '';
-  const s = w.reduce((a, b) => a + b, 0) / teiler;
-  return 'Summe ' + s.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' ' + einheit;
+// Summe: Messwerte, bei Vorhersageanteil dahinter in Klammer die Summe aus beiden
+function summe(feld, einheit = '') {
+  if (g[feld] == null) return '';
+  const z = v => v == null ? '–' : v.toLocaleString('de-DE', {minimumFractionDigits: 1, maximumFractionDigits: 1}) + (einheit && ' ' + einheit);
+  return 'Summe ' + (g['e_' + feld] != null ? z(g['e_' + feld]) + ' (' + z(g[feld]) + ')' : z(g[feld]));
 }
-zeichne('regen', ['Niederschlag (mm)', summe('regen', 'mm')], [['Niederschlag', 'regen', '#3b7dc4']], 'bar');
+zeichne('regen', ['Niederschlag (mm)', summe('regen')], [['Niederschlag', 'regen', '#3b7dc4']], 'bar');
 zeichne('wind', minmax('Wind (km/h)', 'wmin', 'wind', 'wmax'), [['Mittelwind', 'wind', '#3f8f85'], ['Böen', 'boe', '#e0a100']]);
 zeichne('druck', minmax('Luftdruck auf Meereshöhe (hPa)', 'dmin', 'druck', 'dmax'), [['Druck', 'druck', '#8a6fb0']]);
 zeichne('feuchte', minmax('Luftfeuchtigkeit (%)', 'fmin', 'feuchte', 'fmax'), [['Feuchte', 'feuchte', '#3f8f85']]);
-zeichne('sonne', [proTag ? 'Sonnenschein (Stunden)' : 'Sonnenschein (Minuten je Stunde)', summe('sonne', 'h', proTag ? 1 : 60)], [['Sonne', 'sonne', '#e0a100']], 'bar');
+zeichne('sonne', [proTag ? 'Sonnenschein (Stunden)' : 'Sonnenschein (Minuten je Stunde)', summe('sonne', proTag ? '' : 'h')], [['Sonne', 'sonne', '#e0a100']], 'bar');
 
 async function abrufen() {
   const meldung = document.getElementById('meldung');
