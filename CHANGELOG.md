@@ -1,3 +1,5 @@
+**[0.44.5] – 2027-XX-XX**  
+
 **[0.44.4] – 2026-12-31**  
 - Wallbox: Nun Akkusperre in Abhängigkeit vom SOC möglich.
 - **NEU:** Historische Wetterdaten können für den Standort abgerufen und angezeigt werden (TAB 9 einschalten).   
