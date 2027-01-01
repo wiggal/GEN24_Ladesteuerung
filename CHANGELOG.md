@@ -1,3 +1,6 @@
+**[0.44.5] – 2027-XX-XX**  
+- EnergyController.py seichert die Produktion in weatherData.sqlite, damit keine Lücken durch selten angeforderte Prognosedaten entstehen.  
+
 **[0.44.4] – 2026-12-31**  
 - Wallbox: Nun Akkusperre in Abhängigkeit vom SOC möglich.
 - **NEU:** Historische Wetterdaten können für den Standort abgerufen und angezeigt werden (TAB 9 einschalten).   
