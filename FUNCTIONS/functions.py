@@ -138,11 +138,10 @@ class basics:
         cursor = conn.cursor()
     
         query = """
-            SELECT Zeitpunkt, Prognose_W
+            SELECT Zeitpunkt, Quelle, Prognose_W
             FROM weatherData
             WHERE
-                Prognose_W > 30 AND
-                Quelle IS 'Prognose' AND
+                ((Quelle IS 'Prognose' AND Prognose_W > 30) OR Quelle IS 'Produktion') AND
                 DATE(Zeitpunkt) BETWEEN DATE('now', 'localtime') AND DATE('now', 'localtime', '+1 day')
             ORDER BY Zeitpunkt ASC
         """
@@ -151,8 +150,9 @@ class basics:
             rows = cursor.fetchall()
         finally:
             conn.close()
-        result = dict(rows)
-        return {"result": {"watts": result}}
+        watts = {zeit: wert for zeit, quelle, wert in rows if quelle == 'Prognose'}
+        produktion = {zeit: wert for zeit, quelle, wert in rows if quelle == 'Produktion'}
+        return {"result": {"watts": watts, "produktion": produktion}}
 
     def sendPush(self, message, title, tags):
         Push_Message_Url = self.getVarConf('messaging','Push_Message_Url','str')

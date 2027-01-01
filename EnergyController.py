@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 from sys import argv
 import requests
@@ -7,6 +7,7 @@ import FUNCTIONS.PrognoseLadewert
 import FUNCTIONS.Steuerdaten
 import FUNCTIONS.functions
 import FUNCTIONS.SQLall
+import FUNCTIONS.WeatherData
 
 
 if __name__ == '__main__':
@@ -641,6 +642,24 @@ if __name__ == '__main__':
                     if print_level >= 1:
                         print(Logging_Schreib_Ausgabe)
                     # LOGGING ENDE
+
+                    # Fehlende Produktion nachtragen: Die Stunde H ist ab H:31 vollständig (H-1:30 bis H:30).
+                    # Steht nach dem Logging, damit der Zählerstand von H:31 schon gespeichert ist.
+                    if 'logging' in Options:
+                        soll_Std = (now - timedelta(minutes=31)).strftime("%Y-%m-%d %H:00:00")
+                        soll_Std_print = (now - timedelta(minutes=31)).strftime("%H:00")
+                        # Nur Stunden mit Prognose, nachts wird keine Produktion gespeichert
+                        if soll_Std in weatherdata['result']['watts'] and soll_Std not in weatherdata['result']['produktion']:
+                            try:
+                                # ForecastCalcMethod und Tageskorrektur stehen in der weather.ini
+                                basics.loadConfig(['weather'])
+                                # speichert die Produktion und berechnet die Prognose mit Tageskorrektur neu
+                                FUNCTIONS.WeatherData.WeatherData().store_forecast_result()
+                                if print_level >= 1:
+                                    print("Produktion und neuberechnete Prognose in weatherData gespeichert.")
+                            except (Exception, SystemExit) as e:
+                                # storeWeatherData_SQL beendet sich bei Fehlern mit sys.exit, Steuerung soll weiterlaufen
+                                print("ERROR: Produktion konnte nicht gespeichert werden: ", e)
 
                     #DEBUG ausgeben
                     if print_level >= 2:
